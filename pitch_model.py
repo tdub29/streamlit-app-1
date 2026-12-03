@@ -1,0 +1,176 @@
+"""Pitch classifier + Stuff+ scoring for the TORERO PITCHING app.
+
+Both models are trained in the baseball repo (tdub29/portal-app, src/portal/
+pitch_classifier.py and src/portal/stuff_velo.py) and exported as joblib bundles into
+models/. The feature code below is a copy of that repo's, kept in step by hand: the
+classifier uses label-free fastball-relative features with LHP mirroring, then a
+per-pitcher shape split (four-seam/sinker, slider/sweeper, changeup/splitter).
+
+Inputs are TrackMan rows with the app's capitalized headers (Relspeed, Spinrate,
+Spinaxis, Inducedvertbreak, Horzbreak, Relheight, Relside, Extension, Pitcherthrows).
+Rows that cannot be scored come back as "unclassified" with NaN Stuff+, never an error.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+CLASSIFIER_FILE = "pitch_classifier.joblib"
+STUFF_FILE = "stuff_plus.joblib"
+
+APP_NAME = {"4S": "fastball", "SI": "sinker", "CT": "cutter", "SL": "slider", "SW": "sweeper",
+            "CB": "curveball", "CH": "changeup", "FS": "splitter"}
+STUFF_FAMILY = {"4S": "FF", "SI": "SI", "CT": "FC", "SL": "SL", "SW": "SL", "CB": "CU",
+                "CH": "CH", "FS": "CH"}
+TM = {"velo": "Relspeed", "spin": "Spinrate", "axis": "Spinaxis", "ivb": "Inducedvertbreak",
+      "hb": "Horzbreak", "rel_h": "Relheight", "rel_s": "Relside", "ext": "Extension"}
+RAW = list(TM)
+
+
+# ── features (copy of portal.pitch_classifier) ───────────────────────────────
+def mirror_lhp(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy()
+    lhp = out["throws"].eq("Left")
+    out["is_lhp"] = lhp.astype(int)
+    out.loc[lhp, "hb"] = -out.loc[lhp, "hb"]
+    out.loc[lhp, "rel_s"] = -out.loc[lhp, "rel_s"]
+    out.loc[lhp, "axis"] = (360 - out.loc[lhp, "axis"]) % 360
+    return out
+
+
+def add_fastball_diffs(df: pd.DataFrame, pct: float = 0.85) -> pd.DataFrame:
+    out = df.copy()
+    cols = ["velo", "spin", "axis", "ivb", "hb", "rel_h", "rel_s", "ext"]
+    cut = out.groupby("pitcher")["velo"].transform(lambda v: v.quantile(pct))
+    ref = out[out["velo"] >= cut].groupby("pitcher")[cols].median().reindex(out["pitcher"]).to_numpy()
+    for i, c in enumerate(cols):
+        if c != "spin":
+            out[f"d_{c}"] = out[c].to_numpy() - ref[:, i]
+    out["d_spin"] = out["spin"].to_numpy() - ref[:, 1]
+    out["d_axis"] = (out["d_axis"] + 180) % 360 - 180
+    out["spin_ratio"] = np.log(out["spin"].to_numpy() / ref[:, 1])
+    out["velo_pct"] = out.groupby("pitcher")["velo"].rank(pct=True)
+    rad = np.radians(out["axis"])
+    out["axis_sin"], out["axis_cos"] = np.sin(rad), np.cos(rad)
+    ang = np.arctan2(out["ivb"], out["hb"])
+    out["mov_sin"], out["mov_cos"] = np.sin(ang), np.cos(ang)
+    out["mov_mag"] = np.hypot(out["ivb"], out["hb"])
+    return out
+
+
+SUBTYPE_RULES = {
+    "FB": (lambda d: d["hb"] - d["ivb"], 0.0, "SI", "4S"),
+    "SL": (lambda d: -d["hb"], 10.0, "SW", "SL"),
+    "CH": (lambda d: -d["spin_ratio"], -np.log(0.65), "FS", "CH"),
+}
+
+
+def shape_subtype(cls: pd.Series, df: pd.DataFrame, min_n: int = 20) -> pd.Series:
+    from sklearn.mixture import GaussianMixture
+    out = cls.astype(object).copy()
+    for c, (val, thr, hi, lo) in SUBTYPE_RULES.items():
+        sub = df[cls.eq(c)]
+        v = val(sub)
+        for _, idx in sub.groupby("pitcher").groups.items():
+            x = v.loc[idx].to_numpy().reshape(-1, 1)
+            name = lambda m: np.where(m >= thr, hi, lo)  # noqa: E731
+            out.loc[idx] = name(np.median(x))
+            if len(x) < min_n:
+                continue
+            g1 = GaussianMixture(1, random_state=0).fit(x)
+            g2 = GaussianMixture(2, random_state=0).fit(x)
+            mu, sd = g2.means_.ravel(), np.sqrt(g2.covariances_.ravel())
+            if (g2.bic(x) < g1.bic(x) - 10 and g2.weights_.min() >= 0.1
+                    and abs(mu[0] - mu[1]) > 2 * sd.max() and name(mu[0]) != name(mu[1])):
+                out.loc[idx] = name(mu[g2.predict(x)])
+    return out
+
+
+# ── scoring ──────────────────────────────────────────────────────────────────
+def _empty(index) -> pd.DataFrame:
+    obj = lambda v: pd.Series(v, index=index, dtype=object)  # noqa: E731  (strings land here)
+    return pd.DataFrame({"Pitch_class": obj(None), "Pitch_shape": obj(None), "Pitchtype": obj("unclassified"),
+                         "Pitch_confidence": pd.Series(np.nan, index=index, dtype=float),
+                         "Low_confidence": pd.Series(False, index=index, dtype=bool)}, index=index)
+
+
+def classify(df: pd.DataFrame, bundle: dict) -> pd.DataFrame:
+    """Per-pitch class, shape, app pitch name, max probability and low-confidence flag."""
+    out = _empty(df.index)
+    need = list(TM.values()) + ["Pitcherthrows"]
+    if any(c not in df.columns for c in need) or df.empty:
+        return out
+    pid = df["Pitcherid"] if "Pitcherid" in df.columns else df.get("Pitcher", pd.Series("?", index=df.index))
+    f = pd.DataFrame({k: pd.to_numeric(df[v], errors="coerce") for k, v in TM.items()})
+    f["pitcher"] = pid.astype(str).to_numpy()
+    f["throws"] = df["Pitcherthrows"].replace({"R": "Right", "L": "Left"}).to_numpy()
+    ok = f[RAW].notna().all(axis=1) & f["velo"].between(50, 105) & (f["spin"] > 0) & f["throws"].isin(["Left", "Right"])
+    if not ok.any():
+        return out
+    f = add_fastball_diffs(mirror_lhp(f[ok]))
+    good = f[bundle["features"]].notna().all(axis=1)
+    f = f[good]
+    if f.empty:
+        return out
+    proba = bundle["model"].predict_proba(f[bundle["features"]].to_numpy())
+    cls = pd.Series(np.array(bundle["classes"])[proba.argmax(1)], index=f.index)
+    shape = shape_subtype(cls, f)
+    out.loc[f.index, "Pitch_class"] = cls
+    out.loc[f.index, "Pitch_shape"] = shape
+    out.loc[f.index, "Pitchtype"] = shape.map(APP_NAME)
+    out.loc[f.index, "Pitch_confidence"] = proba.max(1)
+    out.loc[f.index, "Low_confidence"] = proba.max(1) < bundle["low_conf"]
+    return out
+
+
+def stuff_features(df: pd.DataFrame, shape: pd.Series) -> pd.DataFrame:
+    """Stuff+ inputs from TrackMan, with the fastball reference taken from classifier shapes
+    (most-used of four-seam/sinker per pitcher, ties to the faster), not AutoPitchType."""
+    hand = df["Pitcherthrows"].replace({"R": "Right", "L": "Left"})
+    lhp = hand.eq("Left").to_numpy()
+    f = pd.DataFrame({
+        "pitcher": (df["Pitcherid"] if "Pitcherid" in df.columns else df["Pitcher"]).astype(str).to_numpy(),
+        "start_speed": pd.to_numeric(df["Relspeed"], errors="coerce").to_numpy(),
+        "spin_rate": pd.to_numeric(df["Spinrate"], errors="coerce").to_numpy(),
+        "extension": pd.to_numeric(df["Extension"], errors="coerce").to_numpy(),
+        "az": pd.to_numeric(df["Inducedvertbreak"], errors="coerce").to_numpy(),
+        "ax": pd.to_numeric(df["Horzbreak"], errors="coerce").to_numpy(),
+        # TrackMan RelSide (ft) is the negative of the TruMedia RelX (in) the model trained on
+        "x0": -pd.to_numeric(df["Relside"], errors="coerce").to_numpy() * 12,
+        "z0": pd.to_numeric(df["Relheight"], errors="coerce").to_numpy() * 12,
+        "shape": shape.to_numpy()}, index=df.index)
+    f.loc[lhp, "ax"] = -f.loc[lhp, "ax"]
+    f.loc[lhp, "x0"] = -f.loc[lhp, "x0"]
+    fb = f[f["shape"].isin(["4S", "SI"])]
+    ref = (fb.groupby(["pitcher", "shape"]).agg(n=("start_speed", "size"), v=("start_speed", "mean"),
+                                               az=("az", "mean"), ax=("ax", "mean"))
+             .reset_index().sort_values(["n", "v"], ascending=False).drop_duplicates("pitcher")
+             .set_index("pitcher"))
+    r = ref.reindex(f["pitcher"])
+    f["speed_diff"] = f["start_speed"] - r["v"].to_numpy()
+    f["az_diff"] = f["az"] - r["az"].to_numpy()
+    f["ax_diff"] = f["ax"] - r["ax"].to_numpy()
+    f["is_fastball"] = f["shape"].isin(["4S", "SI"]).astype(float)
+    return f
+
+
+def stuff_plus(df: pd.DataFrame, shape: pd.Series, bundle: dict) -> pd.Series:
+    """Stuff+ scaled 100 mean / 10 SD within pitch type on the training reference set."""
+    out = pd.Series(np.nan, index=df.index, name="tj_stuff_plus")
+    need = ["Relspeed", "Spinrate", "Extension", "Inducedvertbreak", "Horzbreak", "Relside",
+            "Relheight", "Pitcherthrows"]
+    if df.empty or any(c not in df.columns for c in need):
+        return out
+    f = stuff_features(df, shape)
+    feats = bundle["features"]
+    ok = f[feats].notna().all(axis=1) & f["shape"].notna()
+    if not ok.any():
+        return out
+    pred = bundle["model"].predict(f.loc[ok, feats].astype(float))
+    fam = f.loc[ok, "shape"].map(STUFF_FAMILY)
+    scale = bundle["type_scale"]
+    fallback = scale.get("other", scale["FF"])
+    mu = fam.map(lambda k: scale.get(k, fallback)[0]).to_numpy()
+    sd = fam.map(lambda k: scale.get(k, fallback)[1]).to_numpy()
+    out.loc[ok[ok].index] = 100 - 10 * (pred - mu) / sd
+    return out
