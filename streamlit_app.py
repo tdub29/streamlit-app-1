@@ -36,8 +36,15 @@ RAW_BASE_URL = "https://raw.githubusercontent.com/tdub29/streamlit-app-1/refs/he
 TRACKMAN_URL = f"{RAW_BASE_URL}/usd_baseball_TM_master_file.csv"
 ARM_ANGLE_URL = f"{RAW_BASE_URL}/armangle_final_fall_usd.csv"
 
-STUFF_MODEL_PATH = os.path.join(MODELS_DIR, "NCAA_STUFF_PLUS_ALL.joblib")
 WHIFF_MODEL_PATH = os.path.join(MODELS_DIR, "whiff_model_grouped_training.joblib")
+
+# Local copy first (works offline and in tests); PITCHER_APP_DATA overrides; URL last.
+LOCAL_TRACKMAN = os.path.join(DATA_DIR, "usd_baseball_TM_master_file.csv")
+DATA_PATH = os.environ.get("PITCHER_APP_DATA") or (
+    LOCAL_TRACKMAN if os.path.exists(LOCAL_TRACKMAN) else TRACKMAN_URL)
+LOCAL_ARM_ANGLE = os.path.join(DATA_DIR, "armangle_final_fall_usd.csv")
+
+import pitch_model  # noqa: E402  (pitch classifier + Stuff+ scoring)
 
 
 # =========================
@@ -142,109 +149,6 @@ def process_relheight(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def feature_engineering(df: pd.DataFrame) -> pd.DataFrame:
-    """Feature engineering used by the TJ Stuff+ / xWhiff models for TrackMan exports."""
-
-    needed_cols = [
-        "pitcher",
-        "relside",
-        "relspeed",
-        "spinrate",
-        "extension",
-        "relheight",
-        "horzbreak",
-        "inducedvertbreak",
-        "autopitchtype",
-        "pitchuid",
-    ]
-    df = df[[col for col in needed_cols if col in df.columns]].copy()
-
-    df_hand = (
-        df.groupby("pitcher", as_index=False)["relside"].mean().rename(columns={"relside": "avg_side"})
-    )
-    df_hand["pitcher_hand"] = np.where(df_hand["avg_side"] > 0, "R", "L")
-    df = df.merge(df_hand[["pitcher", "pitcher_hand"]], on="pitcher", how="left")
-
-    df = df.rename(
-        columns={
-            "relspeed": "start_speed",
-            "spinrate": "spin_rate",
-            "extension": "extension",
-            "relheight": "z0",
-            "relside": "x0",
-            "horzbreak": "ax",
-            "inducedvertbreak": "az",
-            "autopitchtype": "pitch_type",
-        }
-    )
-
-    df["ax"] = np.where(df["pitcher_hand"] == "L", -df["ax"], df["ax"])
-    df["x0"] = np.where(df["pitcher_hand"] == "L", -df["x0"], df["x0"])
-
-    fastball_types = ["Four-Seam", "Sinker"]
-    df_fb = df[df["pitch_type"].isin(fastball_types)].copy()
-    df_agg = (
-        df_fb.groupby(["pitcher", "pitch_type"], as_index=False)
-        .agg(
-            avg_fastball_speed=("start_speed", "mean"),
-            avg_fastball_az=("az", "mean"),
-            avg_fastball_ax=("ax", "mean"),
-            count=("start_speed", "count"),
-        )
-        .sort_values(["count", "avg_fastball_speed"], ascending=[False, False])
-        .drop_duplicates(subset=["pitcher"], keep="first")
-    )
-
-    df = df.merge(
-        df_agg[["pitcher", "avg_fastball_speed", "avg_fastball_az", "avg_fastball_ax"]],
-        on="pitcher",
-        how="left",
-    )
-
-    df["speed_diff"] = df["start_speed"] - df["avg_fastball_speed"]
-    df["az_diff"] = df["az"] - df["avg_fastball_az"]
-    df["ax_diff"] = df["ax"] - df["avg_fastball_ax"]
-    df["is_fastball"] = df["pitch_type"].isin(fastball_types)
-    df["z0"] = df["z0"] * 12
-    df["x0"] = df["x0"] * 12
-    return df
-
-
-def run_model_and_scale(df_for_model: pd.DataFrame) -> pd.DataFrame:
-    """Run TJ Stuff+ and xWhiff models and append scaled outputs to the frame."""
-
-    features = [
-        "start_speed",
-        "spin_rate",
-        "extension",
-        "az",
-        "ax",
-        "x0",
-        "z0",
-        "speed_diff",
-        "az_diff",
-        "ax_diff",
-        "is_fastball",
-    ]
-
-    for col in features:
-        df_for_model[col] = pd.to_numeric(df_for_model[col], errors="coerce")
-
-    stuff_model = joblib.load(STUFF_MODEL_PATH)
-    whiff_model = joblib.load(WHIFF_MODEL_PATH)
-
-    df_for_model["target"] = stuff_model.predict(df_for_model[features])
-
-    target_mean_2023 = 0.011532333993710725
-    target_std_2023 = 0.009399038486978739
-    df_for_model["target_zscore"] = (
-        (df_for_model["target"] - target_mean_2023) / target_std_2023
-    )
-    df_for_model["tj_stuff_plus"] = 100 - (df_for_model["target_zscore"] * 10)
-    df_for_model["xWhiff"] = whiff_model.predict(df_for_model[features])
-    return df_for_model
-
-
 def convert_tilt_to_float(tilt_value: str | float | int) -> float:
     """Convert HH:MM tilt strings into decimal clock values (e.g., 1:45 → 1.75)."""
 
@@ -259,197 +163,212 @@ def convert_tilt_to_float(tilt_value: str | float | int) -> float:
     return np.nan
 
 
-# =========================
-#      LOAD BASE DATA
-# =========================
-df = pd.read_csv(TRACKMAN_URL)
+@st.cache_resource
+def load_models():
+    """Load each model once per server process."""
+    return {
+        "classifier": joblib.load(os.path.join(MODELS_DIR, pitch_model.CLASSIFIER_FILE)),
+        "stuff": joblib.load(os.path.join(MODELS_DIR, pitch_model.STUFF_FILE)),
+        "whiff": joblib.load(WHIFF_MODEL_PATH),
+        "rv": joblib.load(os.path.join(MODELS_DIR, "rv_with_plateloc.joblib")),
+    }
 
-# Tag source and dedupe
-df["Source"] = "Preseason"
-if "Pitchuid" in df.columns:
-    df.drop_duplicates(subset=["Pitchuid"], inplace=True)
-elif "PitchUID" in df.columns:
-    df.drop_duplicates(subset=["PitchUID"], inplace=True)
 
-# Normalize headers so downstream code can rely on TitleCase columns like:
-# 'Platelocside','Platelocheight','Relspeed','Spinrate', etc.
-df.columns = [col.strip().capitalize() for col in df.columns]
-df = df.loc[:, ~df.columns.duplicated()].copy()
+@st.cache_data(show_spinner="Loading and scoring TrackMan data")
+def build_frame(path: str) -> pd.DataFrame:
+    """Read TrackMan, score pitch type + Stuff+, derive flags. Cached per path."""
+    # =========================
+    #      LOAD BASE DATA
+    # =========================
+    df = pd.read_csv(path)
 
-# Ensure Pitcherabbrevname exists and is filled
-if "Pitcherabbrevname" not in df.columns:
-    df["Pitcherabbrevname"] = df.get("Pitcher", "")
-else:
-    df["Pitcherabbrevname"] = df["Pitcherabbrevname"].fillna(df.get("Pitcher", ""))
+    # Tag source and dedupe
+    df["Source"] = "Preseason"
+    if "Pitchuid" in df.columns:
+        df.drop_duplicates(subset=["Pitchuid"], inplace=True)
+    elif "PitchUID" in df.columns:
+        df.drop_duplicates(subset=["PitchUID"], inplace=True)
 
-# Clean spaces and ensure string type
-df["Pitcherabbrevname"] = df["Pitcherabbrevname"].astype(str).str.strip()
+    # Normalize headers so downstream code can rely on TitleCase columns like:
+    # 'Platelocside','Platelocheight','Relspeed','Spinrate', etc.
+    df.columns = [col.strip().capitalize() for col in df.columns]
+    df = df.loc[:, ~df.columns.duplicated()].copy()
 
-# Smooth release heights if requested
-if {"Relheight", "Pitcher", "Date"}.issubset(df.columns):
-    df = process_relheight(df)
+    # Ensure Pitcherabbrevname exists and is filled
+    if "Pitcherabbrevname" not in df.columns:
+        df["Pitcherabbrevname"] = df.get("Pitcher", "")
+    else:
+        df["Pitcherabbrevname"] = df["Pitcherabbrevname"].fillna(df.get("Pitcher", ""))
 
-# Create swing/contact/whiff flags consistent with the historical app logic
-exit_speed = pd.to_numeric(df.get("Exitspeed"), errors="coerce")
-pitch_call = df.get("Pitchcall", pd.Series("", index=df.index)).astype(str)
-df["Swing"] = (
-    (exit_speed > 0)
-    | pitch_call.str.contains("swing", case=False, na=False)
-    | pitch_call.str.contains("foul", case=False, na=False)
-)
-df["Contact"] = np.where(exit_speed > 0, "Yes", "No")
-df["Whiff"] = df["Swing"] & (df["Contact"].str.lower() == "no")
+    # Clean spaces and ensure string type
+    df["Pitcherabbrevname"] = df["Pitcherabbrevname"].astype(str).str.strip()
 
-if {"Balls", "Strikes"}.issubset(df.columns):
-    df["Count"] = df["Balls"].astype(str) + "-" + df["Strikes"].astype(str)
+    # Smooth release heights if requested
+    if {"Relheight", "Pitcher", "Date"}.issubset(df.columns):
+        df = process_relheight(df)
 
-# =========================
-#   RUN MODELS ON TRACKMAN
-# =========================
-df_for_model = df.copy()
-df_for_model.columns = [c.lower() for c in df_for_model.columns]
-if "pitchuid" not in df_for_model.columns and "Pitchuid" in df.columns:
-    df_for_model["pitchuid"] = df["Pitchuid"].values
-
-df_for_model = feature_engineering(df_for_model)
-df_scored = run_model_and_scale(df_for_model)
-
-if "pitchuid" in df_scored.columns and "Pitchuid" in df.columns:
-    merge_cols = ["pitchuid", "target", "target_zscore", "tj_stuff_plus", "xWhiff"]
-    df = df.merge(
-        df_scored[merge_cols],
-        left_on="Pitchuid",
-        right_on="pitchuid",
-        how="left",
+    # Create swing/contact/whiff flags consistent with the historical app logic
+    exit_speed = pd.to_numeric(df.get("Exitspeed"), errors="coerce")
+    pitch_call = df.get("Pitchcall", pd.Series("", index=df.index)).astype(str)
+    df["Swing"] = (
+        (exit_speed > 0)
+        | pitch_call.str.contains("swing", case=False, na=False)
+        | pitch_call.str.contains("foul", case=False, na=False)
     )
-    df.drop(columns=["pitchuid"], inplace=True, errors="ignore")
+    df["Contact"] = np.where(exit_speed > 0, "Yes", "No")
+    df["Whiff"] = df["Swing"] & (df["Contact"].str.lower() == "no")
 
+    if {"Balls", "Strikes"}.issubset(df.columns):
+        df["Count"] = df["Balls"].astype(str) + "-" + df["Strikes"].astype(str)
 
-# =========================
-#   ENRICH TRACKMAN DATA
-# =========================
-armangle_df = pd.read_csv(ARM_ANGLE_URL)
-df = df.merge(
-    armangle_df[["Pitcher", "armangle_prediction"]],
-    on="Pitcher",
-    how="left",
-)
+    # =========================
+    #   ENRICH TRACKMAN DATA
+    # =========================
+    try:
+        armangle_df = pd.read_csv(LOCAL_ARM_ANGLE if os.path.exists(LOCAL_ARM_ANGLE) else ARM_ANGLE_URL)
+        if "Pitcher" in df.columns:
+            df = df.merge(armangle_df[["Pitcher", "armangle_prediction"]], on="Pitcher", how="left")
+    except Exception:  # arm angle is optional enrichment
+        df["armangle_prediction"] = np.nan
 
-if "Date" in df.columns:
-    date_series = df["Date"]
-    parsed_dates = pd.to_datetime(date_series, format="%Y-%m-%d", errors="coerce")
+    if "Date" in df.columns:
+        date_series = df["Date"]
+        parsed_dates = pd.to_datetime(date_series, format="%Y-%m-%d", errors="coerce")
 
-    # Try additional common formats for entries that did not parse initially
-    fallback_formats = ["%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d"]
-    for fmt in fallback_formats:
+        # Try additional common formats for entries that did not parse initially
+        fallback_formats = ["%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d"]
+        for fmt in fallback_formats:
+            mask = parsed_dates.isna() & date_series.notna()
+            if not mask.any():
+                break
+            fallback_parsed = pd.to_datetime(
+                date_series.loc[mask], format=fmt, errors="coerce"
+            )
+            if is_datetime64tz_dtype(fallback_parsed):
+                fallback_parsed = fallback_parsed.dt.tz_localize(None)
+            parsed_dates.loc[mask] = fallback_parsed
+
+        # Final fallback: let pandas attempt to infer any remaining formats
         mask = parsed_dates.isna() & date_series.notna()
-        if not mask.any():
-            break
-        fallback_parsed = pd.to_datetime(
-            date_series.loc[mask], format=fmt, errors="coerce"
-        )
-        if is_datetime64tz_dtype(fallback_parsed):
-            fallback_parsed = fallback_parsed.dt.tz_localize(None)
-        parsed_dates.loc[mask] = fallback_parsed
+        if mask.any():
+            inferred = pd.to_datetime(date_series.loc[mask], errors="coerce", utc=True)
+            if is_datetime64tz_dtype(inferred):
+                inferred = inferred.dt.tz_localize(None)
+            parsed_dates.loc[mask] = inferred
 
-    # Final fallback: let pandas attempt to infer any remaining formats
-    mask = parsed_dates.isna() & date_series.notna()
-    if mask.any():
-        inferred = pd.to_datetime(date_series.loc[mask], errors="coerce", utc=True)
-        if is_datetime64tz_dtype(inferred):
-            inferred = inferred.dt.tz_localize(None)
-        parsed_dates.loc[mask] = inferred
+        df["Date"] = parsed_dates.dt.date
 
-    df["Date"] = parsed_dates.dt.date
+    if "Batterside" in df.columns:
+        df["Batterside"] = df["Batterside"].replace({"R": "Right", "L": "Left"})
 
-if "Batterside" in df.columns:
-    df["Batterside"] = df["Batterside"].replace({"R": "Right", "L": "Left"})
+    if "Pitcherthrows" in df.columns:
+        df["Pitcherthrows"] = df["Pitcherthrows"].replace({"R": "Right", "L": "Left"})
+    elif "Pitcherhand" in df.columns:
+        df["Pitcherthrows"] = df["Pitcherhand"].map({"R": "Right", "L": "Left"})
 
-if "Pitcherthrows" in df.columns:
-    df["Pitcherthrows"] = df["Pitcherthrows"].replace({"R": "Right", "L": "Left"})
-elif "Pitcherhand" in df.columns:
-    df["Pitcherthrows"] = df["Pitcherhand"].map({"R": "Right", "L": "Left"})
-
-if "Tilt" in df.columns:
-    df["Tilt_float"] = df["Tilt"].apply(convert_tilt_to_float)
+    if "Tilt" in df.columns:
+        df["Tilt_float"] = df["Tilt"].apply(convert_tilt_to_float)
 
 
-# --- Canonical pitchtype normalization (single source of truth) ---
-src_cols = ["Pitchtype", "Autopitchtype", "Taggedpitchtype"]
-first_available = next((c for c in src_cols if c in df.columns), None)
-df["Pitchtype"] = df[first_available] if first_available else "undefined"
-df["Pitchtype"] = df["Pitchtype"].apply(normalize_pitch)
+    # --- Pitch types come from the pitch classifier (pitch_model), not AutoPitchType ---
+    models = load_models()
+    if "Pitcherthrows" not in df.columns:
+        df["Pitcherthrows"] = np.nan
+    # Both models trained on raw release height, so score before the team height adjustment.
+    raw_df = df.assign(Relheight=df["relheight_uncleaned"]) if "relheight_uncleaned" in df.columns else df
+    cls = pitch_model.classify(raw_df, models["classifier"])
+    for col in cls.columns:
+        df[col] = cls[col].values
+    df["tj_stuff_plus"] = pitch_model.stuff_plus(raw_df, df["Pitch_shape"], models["stuff"]).values
+    try:
+        wf = pitch_model.stuff_features(raw_df, df["Pitch_shape"])
+        feats = models["stuff"]["features"]
+        okw = wf[feats].notna().all(1)
+        df["xWhiff"] = np.nan
+        df.loc[okw, "xWhiff"] = models["whiff"].predict(wf.loc[okw, feats])
+    except Exception:  # xWhiff is optional; never block the page
+        df["xWhiff"] = np.nan
+    # The operator's tag stays as data for comparison, cleaned to the app vocabulary.
+    df["Taggedpitchtype"] = df["Taggedpitchtype"].apply(normalize_pitch) if "Taggedpitchtype" in df.columns else "undefined"
 
-if "Taggedpitchtype" not in df.columns:
-    df["Taggedpitchtype"] = df["Pitchtype"]
-df["Taggedpitchtype"] = df["Taggedpitchtype"].apply(normalize_pitch)
+    # =========================
+    #  DERIVED FLAG COLUMNS
+    # =========================
 
-# =========================
-#  DERIVED FLAG COLUMNS
-# =========================
-
-# Helper accessors that gracefully handle missing columns
-def _get_numeric(col_name: str) -> pd.Series:
-    if col_name not in df.columns:
-        return pd.Series(0, index=df.index, dtype="float64")
-    return pd.to_numeric(df[col_name], errors="coerce").fillna(0)
+    # Helper accessors that gracefully handle missing columns
+    def _get_numeric(col_name: str) -> pd.Series:
+        if col_name not in df.columns:
+            return pd.Series(0, index=df.index, dtype="float64")
+        return pd.to_numeric(df[col_name], errors="coerce").fillna(0)
 
 
-def _get_str_lower(col_name: str) -> pd.Series:
-    if col_name not in df.columns:
-        return pd.Series("", index=df.index, dtype="object")
-    return df[col_name].astype(str).str.lower()
+    def _get_str_lower(col_name: str) -> pd.Series:
+        if col_name not in df.columns:
+            return pd.Series("", index=df.index, dtype="object")
+        return df[col_name].astype(str).str.lower()
 
 
-exit_speed = _get_numeric("Exitspeed")
-pitch_call = _get_str_lower("Pitchcall")
-plate_side = _get_numeric("Platelocside")
-plate_height = _get_numeric("Platelocheight")
+    exit_speed = _get_numeric("Exitspeed")
+    pitch_call = _get_str_lower("Pitchcall")
+    plate_side = _get_numeric("Platelocside")
+    plate_height = _get_numeric("Platelocheight")
 
-# Swing flag: Exit speed registered OR swing/foul descriptors in PitchCall
-swing_flag = (
-    (exit_speed > 0)
-    | pitch_call.str.contains("swing", na=False)
-    | pitch_call.str.contains("foul", na=False)
-)
+    # Swing flag: Exit speed registered OR swing/foul descriptors in PitchCall
+    swing_flag = (
+        (exit_speed > 0)
+        | pitch_call.str.contains("swing", na=False)
+        | pitch_call.str.contains("foul", na=False)
+    )
 
-# Contact outcome stored as "Yes"/"No" and reused for Whiff determination
-df["Contact"] = np.where(exit_speed > 0, "Yes", "No")
-existing_swing = df.get("Swing")
-if existing_swing is not None:
-    df["Swing"] = existing_swing.fillna(False) | swing_flag
-else:
-    df["Swing"] = swing_flag
+    # Contact outcome stored as "Yes"/"No" and reused for Whiff determination
+    df["Contact"] = np.where(exit_speed > 0, "Yes", "No")
+    existing_swing = df.get("Swing")
+    if existing_swing is not None:
+        df["Swing"] = existing_swing.fillna(False) | swing_flag
+    else:
+        df["Swing"] = swing_flag
 
-whiff_flag = swing_flag & (df["Contact"].str.lower() == "no")
-existing_whiff = df.get("Whiff")
-if existing_whiff is not None:
-    df["Whiff"] = existing_whiff.fillna(False) | whiff_flag
-else:
-    df["Whiff"] = whiff_flag
+    whiff_flag = swing_flag & (df["Contact"].str.lower() == "no")
+    existing_whiff = df.get("Whiff")
+    if existing_whiff is not None:
+        df["Whiff"] = existing_whiff.fillna(False) | whiff_flag
+    else:
+        df["Whiff"] = whiff_flag
 
-# Strike definitions exclude bunts entirely
-strike_flag = pitch_call.str.contains("strike", na=False) | pitch_call.str.contains("foul", na=False)
-strike_flag &= ~pitch_call.str.contains("bunt", na=False)
-existing_strike = df.get("Strike")
-if existing_strike is not None:
-    df["Strike"] = existing_strike.fillna(False) | strike_flag
-else:
-    df["Strike"] = strike_flag
+    # Strike definitions exclude bunts entirely
+    strike_flag = pitch_call.str.contains("strike", na=False) | pitch_call.str.contains("foul", na=False)
+    strike_flag &= ~pitch_call.str.contains("bunt", na=False)
+    existing_strike = df.get("Strike")
+    if existing_strike is not None:
+        df["Strike"] = existing_strike.fillna(False) | strike_flag
+    else:
+        df["Strike"] = strike_flag
 
-# In-zone and Competitive Location flags
-df["Inzone"] = (
-    (plate_side.between(-0.83, 0.83, inclusive="both"))
-    & (plate_height.between(1.5, 3.5, inclusive="both"))
-)
-df["Comploc"] = (
-    (plate_side.between(-1.15, 1.15, inclusive="both"))
-    & (plate_height.between(1.1, 3.9, inclusive="both"))
-)
+    # In-zone and Competitive Location flags
+    df["Inzone"] = (
+        (plate_side.between(-0.83, 0.83, inclusive="both"))
+        & (plate_height.between(1.5, 3.5, inclusive="both"))
+    )
+    df["Comploc"] = (
+        (plate_side.between(-1.15, 1.15, inclusive="both"))
+        & (plate_height.between(1.1, 3.9, inclusive="both"))
+    )
 
-# Ensure boolean dtype for downstream calculations
-for col in ["Swing", "Whiff", "Strike", "Inzone", "Comploc"]:
-    df[col] = df[col].fillna(False).astype(bool)
+    # Ensure boolean dtype for downstream calculations
+    for col in ["Swing", "Whiff", "Strike", "Inzone", "Comploc"]:
+        df[col] = df[col].fillna(False).astype(bool)
+
+    for col, default in (("Date", pd.NaT), ("Source", "Preseason"), ("Pitcherabbrevname", "Unknown")):
+        if col not in df.columns:
+            df[col] = default
+    return df
+
+
+try:
+    df = build_frame(DATA_PATH)
+except Exception as exc:  # unreadable or empty file: say so instead of a traceback
+    st.error(f"Could not load TrackMan data from {DATA_PATH}: {exc}")
+    st.stop()
 
 # =========================
 #   SIDEBAR FILTERS
@@ -477,6 +396,10 @@ selected_dates = st.sidebar.multiselect("Select Dates", dates_available, default
 filtered_data = df[df["Date"].isin(selected_dates) & df["Source"].isin(selected_sources)]
 if selected_pitcher != "All Pitchers":
     filtered_data = filtered_data[filtered_data["Pitcherabbrevname"] == selected_pitcher]
+filtered_data = filtered_data.copy()
+if filtered_data.empty:
+    st.info("No pitches match the selected pitcher, sources and dates.")
+    st.stop()
 
 # =========================
 # Palette (keys match normalized labels)
@@ -489,6 +412,8 @@ color_map = {
     "curveball": "#2ca02c",
     "changeup": "#d62728",
     "splitter": "#e377c2",
+    "sweeper": "#ffbb78",
+    "unclassified": "#c7c7c7",
     "knuckleball": "#7f7f7f",
     "other": "#bcbd22",
     "undefined": "#17becf"
@@ -499,12 +424,10 @@ valid_keys = set(color_map.keys())
 for col in ["Pitchtype", "Taggedpitchtype"]:
     if col not in filtered_data.columns:
         filtered_data[col] = "undefined"
-    else:
-        filtered_data[col] = filtered_data[col].apply(normalize_pitch)
     filtered_data[col] = filtered_data[col].where(filtered_data[col].isin(valid_keys), "undefined")
 
 # Provide a global list some plots expect (e.g., polar legend code that references `pitch_types`)
-pitch_types = sorted([pt for pt in filtered_data["Taggedpitchtype"].dropna().unique() if pt in valid_keys])
+pitch_types = sorted([pt for pt in filtered_data["Pitchtype"].dropna().unique() if pt in valid_keys])
 
 
 # Function to create scatter plot for pitch locations
@@ -536,7 +459,7 @@ def plot_pitch_locations():
             data=side_data, 
             x='Platelocside', 
             y='Platelocheight', 
-            hue='Taggedpitchtype',
+            hue='Pitchtype',
             palette=color_map, 
             s=100, 
             edgecolor='black', 
@@ -767,214 +690,6 @@ def create_break_stuff_plot():
 
     st.pyplot(fig)
 
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
-from matplotlib.patches import Arc
-from tqdm import tqdm
-import streamlit as st
-
-# Function to create break plot with in-place pitch type classification
-def create_break_plot2():
-    global filtered_data
-    data = filtered_data.copy()
-
-    # Mirror Horzbreak for lefties
-    if 'Pitcherthrows' in data.columns and 'Horzbreak' in data.columns:
-        data['Horzbreak_adj'] = np.where(
-            data['Pitcherthrows'] == 'Left',
-            -data['Horzbreak'],
-            data['Horzbreak']
-        )
-    else:
-        st.error("Missing Pitcherthrows or Horzbreak column.")
-        return
-
-    # Define platoon
-    data['platoon'] = np.where(data['Pitcherthrows'] == data['Batterside'], 0, 1)
-
-    # Group by pitch type with adjusted Horzbreak
-    pitch_type_df = data.groupby('Pitch_type').agg(
-        Count=('Relspeed', 'count'),
-        velo=('Relspeed', 'mean'),
-        hb=('Horzbreak_adj', 'mean'),
-        ivb=('Inducedvertbreak', 'mean'),
-        platoon=('platoon', 'mean')
-    ).sort_values(by='Count', ascending=False)
-
-    # Establish baselines
-    try:
-        ff_baseline = pitch_type_df.loc['FF']
-    except KeyError:
-        try:
-            ff_baseline = pitch_type_df.loc['FA']
-        except KeyError:
-            try:
-                si_baseline = pitch_type_df.loc['SI']
-                ff_baseline = si_baseline + [0, 1, -5, 8, 0]
-            except KeyError:
-                try:
-                    ct_baseline = pitch_type_df.loc['FC']
-                    if ct_baseline['ivb'] > 6:
-                        ff_baseline = ct_baseline + [0, 3, 8, 5, 0]
-                    else:
-                        ff_baseline = ct_baseline + [0, 6, 8, 10, 0]
-                except KeyError:
-                    data['true_pitch_type'] = np.nan
-                    filtered_data['true_pitch_type'] = np.nan
-                    return
-
-    try:
-        si_baseline = pitch_type_df.loc['SI']
-    except KeyError:
-        si_baseline = ff_baseline + [0, -1, 5, -8, 0]
-
-    _, ffvel, ffh, ffv, _ = ff_baseline
-    _, sivel, sih, siv, _ = si_baseline
-
-    baseline_debug = f"FF baseline = HB:{ffh:.1f}, IVB:{ffv:.1f}, Velo:{ffvel:.1f} | SI baseline = HB:{sih:.1f}, IVB:{siv:.1f}, Velo:{sivel:.1f}"
-
-    # Pitch archetypes [hb, ivb, velo]
-    pitch_archetypes = np.array([
-        [ffh, 18, ffvel],           # Riding Fastball
-        [ffh, 11, ffvel],           # Fastball
-        [sih, siv, sivel],          # Sinker
-        [-3, 8, ffvel - 3],         # Cutter
-        [-3, 0, ffvel - 9],         # Gyro Slider
-        [-8, 0, ffvel - 11],        # Two-Plane Slider
-        [-16, 1, ffvel - 14],       # Sweeper
-        [-16, -6, ffvel - 15],      # Slurve
-        [-8, -12, ffvel - 16],      # Curveball
-        [-8, -12, ffvel - 22],      # Slow Curve
-        [sih, siv - 2, sivel - 4],  # Movement-Based Changeup
-        [sih, siv - 2, sivel - 10], # Velo-Based Changeup
-    ])
-
-    pitch_names = np.array([
-        'Riding Fastball', 'Fastball', 'Sinker', 'Cutter', 'Gyro Slider', 'Two-Plane Slider',
-        'Sweeper', 'Slurve', 'Curveball', 'Slow Curve', 'Movement-Based Changeup',
-        'Velo-Based Changeup', 'Knuckleball'
-    ])
-
-    for pitch_type, group in pitch_type_df.iterrows():
-        if pitch_type == 'KN':
-            data.loc[data['Pitch_type'] == pitch_type, 'true_pitch_type'] = 'Knuckleball'
-            continue
-
-        # Movement only for primary classification
-        shape = np.array([group['hb'], group['ivb']])
-        movement_archetypes = pitch_archetypes[:, :2]
-        # Exclude movement-based and velo-based changeup candidates if HB is glove side
-        exclude_changeup = group['hb'] < 0
-        valid_indexes = np.arange(len(pitch_archetypes))
-        
-        if exclude_changeup:
-            # Indices 10 and 11 are changeups
-            valid_indexes = valid_indexes[~np.isin(valid_indexes, [10, 11])]
-        
-        # Compute movement-only distances
-        movement_archetypes = pitch_archetypes[valid_indexes][:, :2]
-        movement_dists = np.linalg.norm(movement_archetypes - shape, axis=1)
-        
-        # Get index of closest
-        min_indexes = np.where(np.isclose(movement_dists, movement_dists.min(), atol=0.1))[0]
-        
-        if len(min_indexes) == 1:
-            chosen_index = valid_indexes[min_indexes[0]]
-        else:
-            tied = pitch_archetypes[valid_indexes[min_indexes]]
-            vel_dists = np.abs(tied[:, 2] - group['velo'])
-            chosen_index = valid_indexes[min_indexes[np.argmin(vel_dists)]]
-
-
-        if len(min_indexes) == 1:
-            chosen_index = min_indexes[0]
-        else:
-            # Tie: break using velocity
-            vel = group['velo']
-            tied = pitch_archetypes[min_indexes]
-            tied_vels = tied[:, 2]
-            vel_dists = np.abs(tied_vels - vel)
-            chosen_index = min_indexes[np.argmin(vel_dists)]
-
-        pitch_name = pitch_names[chosen_index]
-
-        # Special logic for changeups
-        if pitch_name in ['Movement-Based Changeup', 'Velo-Based Changeup']:
-            if sivel - group['velo'] > 6:
-                pitch_name = 'Velo-Based Changeup'
-            else:
-                pitch_name = 'Movement-Based Changeup'
-
-        # Optional debug print
-        if pitch_name == 'Curveball' and group['hb'] > 5 and group['ivb'] > 5:
-            print(f"[CHECK] {pitch_type} → Curveball? HB={group['hb']:.1f}, IVB={group['ivb']:.1f}, Velo={group['velo']:.1f}")
-
-        data.loc[data['Pitch_type'] == pitch_type, 'true_pitch_type'] = pitch_name
-
-    # Update filtered_data
-    filtered_data['true_pitch_type'] = data['true_pitch_type']
-    filtered_data['Horzbreak_adj'] = data['Horzbreak_adj']
-
-    # Plotting
-    fig, ax = plt.subplots(figsize=(10, 10))
-    sns.scatterplot(
-        data=filtered_data,
-        x='Horzbreak_adj',
-        y='Inducedvertbreak',
-        hue='true_pitch_type',
-        palette=color_map,
-        s=100,
-        edgecolor='black'
-    )
-
-    ax.axvline(0, color='grey', linestyle='--')
-    ax.axhline(0, color='grey', linestyle='--')
-    ax.set_xlim(-25, 25)
-    ax.set_ylim(-25, 25)
-
-    pitcher_throws = filtered_data['Pitcherthrows'].iloc[0]
-    arm_side_x, glove_side_x = (20, -20) if pitcher_throws == 'Right' else (-20, 20)
-
-    ax.text(arm_side_x, -23, 'Arm Side', fontsize=12, ha='center', va='center',
-            bbox=dict(facecolor='white', edgecolor='black', boxstyle='round,pad=0.5'))
-    ax.text(glove_side_x, -23, 'Glove Side', fontsize=12, ha='center', va='center',
-            bbox=dict(facecolor='white', edgecolor='black', boxstyle='round,pad=0.5'))
-
-    ax.set_title(f'Pitch Shape Classification\n{baseline_debug}', fontsize=12)
-
-    if ('armangle_prediction' in filtered_data.columns and
-        filtered_data['armangle_prediction'].notna().all()):
-        avg_horz_break = filtered_data['Horzbreak_adj'].mean()
-        avg_arm_angle = filtered_data['armangle_prediction'].mean()
-        angle_rad = np.radians(avg_arm_angle)
-        direction_sign = 1 if avg_horz_break >= 0 else -1
-        length = 25
-        x_end = direction_sign * length * np.cos(angle_rad)
-        y_end = length * np.sin(angle_rad)
-        ax.plot([0, x_end], [0, y_end], color='blue', linestyle='--', alpha=0.5)
-        x_label = 1 if direction_sign > 0 else -1
-        ha_label = 'left' if direction_sign > 0 else 'right'
-        ax.text(x_label, -0.5, f'Arm Angle = ~ {avg_arm_angle:.1f}°', ha=ha_label, va='top', fontsize=12)
-
-        if direction_sign > 0:
-            theta1 = 0
-            theta2 = avg_arm_angle
-        else:
-            theta1 = 180 - avg_arm_angle
-            theta2 = 180
-        arc = Arc((0, 0), width=10, height=10, angle=0, theta1=theta1, theta2=theta2, color='blue', alpha=0.5)
-        ax.add_patch(arc)
-
-    st.pyplot(fig)
-
-
-
-
-
-
-
 def plot_rolling_stuff_plus():
     """
     Plots a ing average of tj_stuff_plus over time, by pitch, for the selected pitcher.
@@ -1110,8 +825,7 @@ def plot_ideal_pitch_locations():
     st.write("## Ideal Pitch Locations")
 
     # Compute the average 'relside' per pitcher and assign pitcher_hand
-    filtered_data["avg_relside"] = filtered_data.groupby("Pitcher")["Relside"].transform("mean")
-    filtered_data["pitcher_hand"] = np.where(filtered_data["avg_relside"] < 0, "L", "R")
+    filtered_data["pitcher_hand"] = np.where(filtered_data["Pitcherthrows"].eq("Left"), "L", "R")
 
     
     
@@ -1142,7 +856,8 @@ def plot_ideal_pitch_locations():
     filtered_data.loc[filtered_data["pitcher_hand"] == "L", ["x0", "ax", "PX"]] *= -1
 
     filtered_data["z0"] = filtered_data["z0"] * 12
-    filtered_data["x0"] = filtered_data["x0"] * 12
+    # TrackMan RelSide (ft) is the negative of the TruMedia RelX (in) the model trained on
+    filtered_data["x0"] = -filtered_data["x0"] * 12
 
     # --- STEP 3: Let the User Select a Single Pitch Type ---
     available_pitch_types = filtered_data["Pitchtype"].dropna().unique().tolist()
@@ -1165,9 +880,7 @@ def plot_ideal_pitch_locations():
     pz_step = 0.05
 
     # --- STEP 5: Load the Model ---
-    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-    rv_model_path = os.path.join(MODELS_DIR, "rv_with_plateloc.joblib")
-    rv_model = joblib.load(rv_model_path)
+    rv_model = load_models()["rv"]
 
     # The model requires these features:
     # Make sure required_features includes "same_side"
@@ -1444,7 +1157,7 @@ def display_pitch_metrics():
     )
 
     st.write(f"### Pitch Metrics for {selected_pitcher}")
-    st.dataframe(styled_df, use_container_width=True)
+    st.dataframe(styled_df, width="stretch")
 
    
 
@@ -1526,11 +1239,45 @@ def plot_rolling_3_pitch_averages(df):
 
 
 
+def display_pitch_classification():
+    """Model pitch types, confidence, and the pitches the classifier is unsure about."""
+    d = filtered_data
+    flagged = d[d["Low_confidence"].fillna(False).astype(bool)]
+    st.write(f"### Pitch classification for {selected_pitcher}")
+    st.caption("Pitch types come from a spline multinomial logit trained on operator-tagged TrackMan "
+               "pitches, then split into shapes per pitcher. Pitches whose top class probability is "
+               "under 0.6 are flagged for a second look.")
+    summary = (d.groupby("Pitchtype")
+                 .agg(Pitches=("Pitchtype", "size"), Mean_confidence=("Pitch_confidence", "mean"),
+                      Flagged=("Low_confidence", "sum"), Velo=("Relspeed", "mean"),
+                      IVB=("Inducedvertbreak", "mean"), HB=("Horzbreak", "mean"),
+                      Stuff_plus=("tj_stuff_plus", "mean"))
+                 .round(2).sort_values("Pitches", ascending=False))
+    st.dataframe(summary, width="stretch")
+    st.write(f"{len(flagged)} of {len(d)} pitches flagged ({len(flagged) / max(len(d), 1):.1%}).")
+    if not flagged.empty:
+        cols = [c for c in ["Date", "Pitcherabbrevname", "Pitchtype", "Taggedpitchtype", "Pitch_confidence",
+                            "Relspeed", "Spinrate", "Inducedvertbreak", "Horzbreak"] if c in flagged.columns]
+        st.dataframe(flagged[cols].sort_values("Pitch_confidence"), width="stretch")
+    fig, ax = plt.subplots(figsize=(8, 8))
+    sns.scatterplot(data=d, x="Horzbreak", y="Inducedvertbreak", hue="Pitchtype", palette=color_map,
+                    s=60, edgecolor="black", ax=ax)
+    if not flagged.empty:
+        ax.scatter(flagged["Horzbreak"], flagged["Inducedvertbreak"], marker="x", c="black", s=60,
+                   label="low confidence")
+        ax.legend()
+    ax.axvline(0, color="grey", linestyle="--")
+    ax.axhline(0, color="grey", linestyle="--")
+    ax.set_title("Movement by model pitch type, low-confidence pitches marked")
+    st.pyplot(fig)
+
+
 # Streamlit Page Navigation
 st.sidebar.title("Navigation")
 pages = {
     
     "Pitch Metric AVG Table": display_pitch_metrics,
+    "Pitch Classification": display_pitch_classification,
     # "Post-Series Report": generate_pitch_reports_page,  # Add this,
     # "NEW Stuff and Velo throughout game": lambda: plot_rolling_3_pitch_averages(filtered_data),
     "Pitch Locations - RHH/LHH": plot_pitch_locations,
@@ -1538,7 +1285,6 @@ pages = {
     "Break Plot - Movement Profile": create_break_plot,
     "Break Plot - Stuff+": create_break_stuff_plot,  # ← ADD THIS 
     "Release Plot - Tipping pitches?": create_release_plot,
-    # "TEST Break Plot": create_break_plot2,
     "Release Angles - Command Analysis": create_confidence_ellipse,
     "Stuff+ Over Time": plot_rolling_stuff_plus,  # ← ADD THIS
     "Tilt Plots": create_polar_plots,
@@ -1549,4 +1295,7 @@ selected_page = st.sidebar.radio("Select Plot", list(pages.keys()))
 
 # Display selected plot
 st.title(f"{selected_page}")
-pages[selected_page]()
+try:
+    pages[selected_page]()
+except Exception as exc:  # thin or partial data: explain instead of a traceback
+    st.warning(f"This view could not be drawn for the current selection ({type(exc).__name__}: {exc}).")

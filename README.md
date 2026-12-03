@@ -16,6 +16,7 @@ This repo contains a Streamlit dashboard for USD baseball pitcher analysis. The 
 ### What the Streamlit app shows
 
 - **Pitch metrics table**: Per-pitcher averages for velocity, movement, release, and model outputs (Stuff+/whiff).
+- **Pitch classification**: Model pitch types with per-pitch confidence; pitches under 0.6 top-class probability are listed and marked on the movement plot.
 - **Pitch locations (RHH/LHH)**: Plate-location plots split by batter handedness.
 - **Break plots**: Movement profiles and Stuff+ overlays to compare shapes by pitch type.
 - **Release plots + command ellipses**: Release point clustering and confidence ellipses for command.
@@ -31,7 +32,11 @@ This repo contains a Streamlit dashboard for USD baseball pitcher analysis. The 
 
 ### Models and artifacts
 
-- **Stuff+ and whiff models**: `models/NCAA_STUFF_PLUS_ALL.joblib` and `models/whiff_model_grouped_training.joblib` score pitch quality.
+- **Pitch classifier**: `models/pitch_classifier.joblib`, a spline multinomial logit on fastball-relative TrackMan features trained on 6,843 operator-tagged pitches (41 pitchers), then a per-pitcher shape split (four-seam/sinker, slider/sweeper, changeup/splitter). Held-out-pitcher macro-F1 0.643 vs 0.521 for TrackMan AutoPitchType. Pitch types in every view come from it.
+- **Stuff+**: `models/stuff_plus.joblib`, the TJ Stuff+ LightGBM scaled to mean 100 / SD 10 within pitch type, with the fastball reference taken from the classifier. Release side is sign-flipped to match the TruMedia data it trained on.
+- **Whiff model**: `models/whiff_model_grouped_training.joblib`.
+- **Training and validation**: [tdub29/portal-app docs/pitch-models.md](https://github.com/tdub29/portal-app/blob/main/docs/pitch-models.md).
+- **Tests**: `python -m pytest tests -q` runs every page headless on real, single-pitch, missing-column, empty and unknown-pitcher files.
 - **Run value model**: `models/rv_with_plateloc.joblib` supports run-value scoring in the full app.
 - **Supporting assets**: static images used in reports live in `assets/`, with configuration defaults stored under `config/`.
 
@@ -46,9 +51,10 @@ This repo contains a Streamlit dashboard for USD baseball pitcher analysis. The 
 │   └── raw/                # Immutable raw inputs pulled into models/apps
 ├── docs/                   # Project documentation and design notes
 ├── models/                 # Trained model artifacts (joblib/json)
+├── pitch_model.py          # Pitch classifier + Stuff+ scoring (models trained in tdub29/portal-app)
 ├── pitcher_reports.py      # Report generation module
+├── tests/                  # Headless smoke tests (pytest)
 ├── streamlit_app.py        # Primary Streamlit app entrypoint
-├── streamlit_app_full.py   # Extended Streamlit app entrypoint
 └── requirements.txt
 ```
 
