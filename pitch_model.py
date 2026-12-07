@@ -25,6 +25,9 @@ STUFF_FAMILY = {"4S": "FF", "SI": "SI", "CT": "FC", "SL": "SL", "SW": "SL", "CB"
 TM = {"velo": "Relspeed", "spin": "Spinrate", "axis": "Spinaxis", "ivb": "Inducedvertbreak",
       "hb": "Horzbreak", "rel_h": "Relheight", "rel_s": "Relside", "ext": "Extension"}
 RAW = list(TM)
+MIN_STUFF_N = 30  # Stuff+ means over fewer pitches than this are not shown
+STUFF_LABEL = "Stuff+ vs pitch type"
+STUFF_TITLE = "Stuff+ (pitch shape, scaled within pitch type)"
 
 
 # ── features (copy of portal.pitch_classifier) ───────────────────────────────
@@ -89,43 +92,72 @@ def shape_subtype(cls: pd.Series, df: pd.DataFrame, min_n: int = 20) -> pd.Serie
 # ── scoring ──────────────────────────────────────────────────────────────────
 def _empty(index) -> pd.DataFrame:
     obj = lambda v: pd.Series(v, index=index, dtype=object)  # noqa: E731  (strings land here)
+    num = lambda: pd.Series(np.nan, index=index, dtype=float)  # noqa: E731
     return pd.DataFrame({"Pitch_class": obj(None), "Pitch_shape": obj(None), "Pitchtype": obj("unclassified"),
-                         "Pitch_confidence": pd.Series(np.nan, index=index, dtype=float),
-                         "Low_confidence": pd.Series(False, index=index, dtype=bool)}, index=index)
+                         "Pitch_confidence": num(),
+                         "Low_confidence": pd.Series(False, index=index, dtype=bool),
+                         "Pitch_shape_2": obj(None), "Pitchtype_2": obj(None), "Pitch_confidence_2": num()},
+                        index=index)
 
 
-def classify(df: pd.DataFrame, bundle: dict) -> pd.DataFrame:
-    """Per-pitch class, shape, app pitch name, max probability and low-confidence flag."""
-    out = _empty(df.index)
+def classifier_frame(df: pd.DataFrame, features: list[str]) -> pd.DataFrame:
+    """Classifier inputs for every scoreable row (rows that cannot be scored are dropped)."""
     need = list(TM.values()) + ["Pitcherthrows"]
     if any(c not in df.columns for c in need) or df.empty:
-        return out
+        return pd.DataFrame(columns=features)
     pid = df["Pitcherid"] if "Pitcherid" in df.columns else df.get("Pitcher", pd.Series("?", index=df.index))
     f = pd.DataFrame({k: pd.to_numeric(df[v], errors="coerce") for k, v in TM.items()})
     f["pitcher"] = pid.astype(str).to_numpy()
     f["throws"] = df["Pitcherthrows"].replace({"R": "Right", "L": "Left"}).to_numpy()
     ok = f[RAW].notna().all(axis=1) & f["velo"].between(50, 105) & (f["spin"] > 0) & f["throws"].isin(["Left", "Right"])
     if not ok.any():
-        return out
+        return pd.DataFrame(columns=features)
     f = add_fastball_diffs(mirror_lhp(f[ok]))
-    good = f[bundle["features"]].notna().all(axis=1)
-    f = f[good]
+    return f[f[features].notna().all(axis=1)]
+
+
+def rule_shape(cls: pd.Series, f: pd.DataFrame) -> pd.Series:
+    """Shape of each pitch from its own value under SUBTYPE_RULES (no per-pitcher split)."""
+    out = cls.astype(object).copy()
+    for c, (val, thr, hi, lo) in SUBTYPE_RULES.items():
+        m = cls.eq(c)
+        if m.any():
+            out[m] = np.where(val(f[m]) >= thr, hi, lo)
+    return out
+
+
+def classify(df: pd.DataFrame, bundle: dict) -> pd.DataFrame:
+    """Per-pitch class, shape, app pitch name, max probability and low-confidence flag, plus the
+    second most likely class (shape from the pitch's own value) and its probability."""
+    out = _empty(df.index)
+    f = classifier_frame(df, bundle["features"])
     if f.empty:
         return out
     proba = bundle["model"].predict_proba(f[bundle["features"]].to_numpy())
-    cls = pd.Series(np.array(bundle["classes"])[proba.argmax(1)], index=f.index)
+    classes = np.array(bundle["classes"])
+    top = proba.argmax(1)
+    cls = pd.Series(classes[top], index=f.index)
+    rest = proba.copy()
+    rest[np.arange(len(rest)), top] = -np.inf
+    second = rest.argmax(1)
     shape = shape_subtype(cls, f)
+    shape2 = rule_shape(pd.Series(classes[second], index=f.index), f)
     out.loc[f.index, "Pitch_class"] = cls
     out.loc[f.index, "Pitch_shape"] = shape
     out.loc[f.index, "Pitchtype"] = shape.map(APP_NAME)
     out.loc[f.index, "Pitch_confidence"] = proba.max(1)
     out.loc[f.index, "Low_confidence"] = proba.max(1) < bundle["low_conf"]
+    out.loc[f.index, "Pitch_shape_2"] = shape2
+    out.loc[f.index, "Pitchtype_2"] = shape2.map(APP_NAME)
+    out.loc[f.index, "Pitch_confidence_2"] = proba[np.arange(len(proba)), second]
     return out
 
 
-def stuff_features(df: pd.DataFrame, shape: pd.Series) -> pd.DataFrame:
+def stuff_features(df: pd.DataFrame, shape: pd.Series, score_shape: pd.Series | None = None) -> pd.DataFrame:
     """Stuff+ inputs from TrackMan, with the fastball reference taken from classifier shapes
-    (most-used of four-seam/sinker per pitcher, ties to the faster), not AutoPitchType."""
+    (most-used of four-seam/sinker per pitcher, ties to the faster), not AutoPitchType.
+    score_shape (default: shape) sets is_fastball, so a pitch can be graded as another type
+    while the pitcher's fastball reference stays the same."""
     hand = df["Pitcherthrows"].replace({"R": "Right", "L": "Left"})
     lhp = hand.eq("Left").to_numpy()
     f = pd.DataFrame({
@@ -139,6 +171,7 @@ def stuff_features(df: pd.DataFrame, shape: pd.Series) -> pd.DataFrame:
         "x0": -pd.to_numeric(df["Relside"], errors="coerce").to_numpy() * 12,
         "z0": pd.to_numeric(df["Relheight"], errors="coerce").to_numpy() * 12,
         "shape": shape.to_numpy()}, index=df.index)
+    f["score_shape"] = f["shape"] if score_shape is None else np.asarray(score_shape, dtype=object)
     f.loc[lhp, "ax"] = -f.loc[lhp, "ax"]
     f.loc[lhp, "x0"] = -f.loc[lhp, "x0"]
     fb = f[f["shape"].isin(["4S", "SI"])]
@@ -150,27 +183,41 @@ def stuff_features(df: pd.DataFrame, shape: pd.Series) -> pd.DataFrame:
     f["speed_diff"] = f["start_speed"] - r["v"].to_numpy()
     f["az_diff"] = f["az"] - r["az"].to_numpy()
     f["ax_diff"] = f["ax"] - r["ax"].to_numpy()
-    f["is_fastball"] = f["shape"].isin(["4S", "SI"]).astype(float)
+    f["is_fastball"] = f["score_shape"].isin(["4S", "SI"]).astype(float)
     return f
 
 
-def stuff_plus(df: pd.DataFrame, shape: pd.Series, bundle: dict) -> pd.Series:
-    """Stuff+ scaled 100 mean / 10 SD within pitch type on the training reference set."""
-    out = pd.Series(np.nan, index=df.index, name="tj_stuff_plus")
-    need = ["Relspeed", "Spinrate", "Extension", "Inducedvertbreak", "Horzbreak", "Relside",
-            "Relheight", "Pitcherthrows"]
-    if df.empty or any(c not in df.columns for c in need):
-        return out
-    f = stuff_features(df, shape)
+STUFF_NEED = ["Relspeed", "Spinrate", "Extension", "Inducedvertbreak", "Horzbreak", "Relside",
+              "Relheight", "Pitcherthrows"]
+
+
+def stuff_runs(df: pd.DataFrame, shape: pd.Series, bundle: dict,
+               score_shape: pd.Series | None = None) -> tuple[pd.Series, pd.Series]:
+    """Predicted run value per pitch (delta run expectancy, batter view: lower is better for the
+    pitcher) and the shape it was graded as; NaN where the pitch cannot be scored."""
+    pred = pd.Series(np.nan, index=df.index, dtype=float)
+    if df.empty or any(c not in df.columns for c in STUFF_NEED):
+        return pred, pd.Series(None, index=df.index, dtype=object)
+    f = stuff_features(df, shape, score_shape)
     feats = bundle["features"]
-    ok = f[feats].notna().all(axis=1) & f["shape"].notna()
+    ok = f[feats].notna().all(axis=1) & f["shape"].notna() & f["score_shape"].notna()
+    if ok.any():
+        pred.loc[ok] = bundle["model"].predict(f.loc[ok, feats].astype(float))
+    return pred, f["score_shape"]
+
+
+def stuff_plus(df: pd.DataFrame, shape: pd.Series, bundle: dict,
+               score_shape: pd.Series | None = None) -> pd.Series:
+    """Stuff+ scaled 100 mean / 10 SD within pitch type on the training reference set."""
+    out = pd.Series(np.nan, index=df.index, name="Stuff_plus")
+    pred, s = stuff_runs(df, shape, bundle, score_shape)
+    ok = pred.notna()
     if not ok.any():
         return out
-    pred = bundle["model"].predict(f.loc[ok, feats].astype(float))
-    fam = f.loc[ok, "shape"].map(STUFF_FAMILY)
+    fam = s[ok].map(STUFF_FAMILY)
     scale = bundle["type_scale"]
     fallback = scale.get("other", scale["FF"])
     mu = fam.map(lambda k: scale.get(k, fallback)[0]).to_numpy()
     sd = fam.map(lambda k: scale.get(k, fallback)[1]).to_numpy()
-    out.loc[ok[ok].index] = 100 - 10 * (pred - mu) / sd
+    out.loc[ok[ok].index] = 100 - 10 * (pred[ok].to_numpy() - mu) / sd
     return out

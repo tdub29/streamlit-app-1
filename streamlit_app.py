@@ -45,6 +45,8 @@ DATA_PATH = os.environ.get("PITCHER_APP_DATA") or (
 LOCAL_ARM_ANGLE = os.path.join(DATA_DIR, "armangle_final_fall_usd.csv")
 
 import pitch_model  # noqa: E402  (pitch classifier + Stuff+ scoring)
+import monitoring  # noqa: E402  (loaded file vs training data)
+from pitch_model import MIN_STUFF_N, STUFF_LABEL, STUFF_TITLE  # noqa: E402
 
 
 # =========================
@@ -279,7 +281,12 @@ def build_frame(path: str) -> pd.DataFrame:
     cls = pitch_model.classify(raw_df, models["classifier"])
     for col in cls.columns:
         df[col] = cls[col].values
-    df["tj_stuff_plus"] = pitch_model.stuff_plus(raw_df, df["Pitch_shape"], models["stuff"]).values
+    df["Stuff_plus"] = pitch_model.stuff_plus(raw_df, df["Pitch_shape"], models["stuff"]).values
+    df["xRV_100"] = 100 * pitch_model.stuff_runs(raw_df, df["Pitch_shape"], models["stuff"])[0].values
+    # Low-confidence pitches are also graded as their second most likely type.
+    alt = df["Pitch_shape_2"].where(df["Low_confidence"].astype(bool))
+    df["Stuff_plus_2"] = pitch_model.stuff_plus(raw_df, df["Pitch_shape"], models["stuff"], alt).values
+    df["xRV_100_2"] = 100 * pitch_model.stuff_runs(raw_df, df["Pitch_shape"], models["stuff"], alt)[0].values
     try:
         wf = pitch_model.stuff_features(raw_df, df["Pitch_shape"])
         feats = models["stuff"]["features"]
@@ -611,15 +618,15 @@ def create_break_stuff_plot():
     import matplotlib.cm as cm
 
     fig, ax = plt.subplots(figsize=(10, 10))
-    # Normalize tj_stuff_plus for color mapping
+    # Normalize Stuff+ for color mapping
     norm = Normalize(vmin=70, vmax=130)
     cmap = plt.get_cmap('RdBu_r')
 
-    # Scatter plot colored by tj_stuff_plus
+    # Scatter plot colored by Stuff+
     sc = ax.scatter(
         filtered_data['Horzbreak'],
         filtered_data['Inducedvertbreak'],
-        c=filtered_data['tj_stuff_plus'],
+        c=filtered_data['Stuff_plus'],
         cmap=cmap,
         norm=norm,
         s=100,
@@ -683,57 +690,40 @@ def create_break_stuff_plot():
         arc = Arc((0, 0), width=10, height=10, angle=0, theta1=theta1, theta2=theta2, color='blue', alpha=0.5)
         ax.add_patch(arc)
 
-    # Add colorbar for tj_stuff_plus
+    # Add colorbar for Stuff+
     cbar = plt.colorbar(sc, ax=ax, pad=0.01)
-    cbar.set_label('TJ Stuff+', fontsize=12)
+    cbar.set_label(STUFF_TITLE, fontsize=12)
     cbar.set_ticks([70, 80, 90, 100, 110, 120, 130])
 
     st.pyplot(fig)
 
 def plot_rolling_stuff_plus():
-    """
-    Plots a ing average of tj_stuff_plus over time, by pitch, for the selected pitcher.
-    Expects 'Date', 'Time', and 'tj_stuff_plus' in the DataFrame, plus 'Pitcher'.
-    """
-    # If there's no data, bail out early
+    """Mean Stuff+ by date and pitch type, each point labelled with its pitch count; means over
+    fewer than MIN_STUFF_N pitches are drawn hollow and grey."""
     if filtered_data.empty:
         st.write("No data available for the selected filters.")
         return
 
-    # Check if 'tj_stuff_plus' exists
-    if "tj_stuff_plus" not in filtered_data.columns:
-        st.write("tj_stuff_plus column not found. Make sure you ran the model/scaling steps.")
-        return
+    df_temp = filtered_data.assign(Date=pd.to_datetime(filtered_data["Date"], errors="coerce"))
+    df_grouped = (df_temp.groupby(["Date", "Pitchtype"], as_index=False)
+                  .agg(stuff=("Stuff_plus", "mean"), n=("Stuff_plus", "count")))
+    df_grouped = df_grouped[df_grouped["n"] > 0]
 
- # Create a copy and filter for the selected pitcher
-    df_temp = filtered_data.copy()
-    # df_temp = df_temp[df_temp["Pitcher"] == selected_pitcher]
-    # if df_temp.empty:
-    #     st.write(f"No data available for {selected_pitcher}.")
-    #     return
-
-    # Convert 'Date' to a proper datetime if it's just a string
-    df_temp["Date"] = pd.to_datetime(df_temp["Date"], errors="coerce")
-
-    # Group by Date and compute the average tj_stuff_plus
-    df_grouped = (
-        df_temp
-        .groupby(["Date","Pitchtype"], as_index=False)["tj_stuff_plus"]
-        .mean()
-    )
-
-    # Plot
     fig, ax = plt.subplots(figsize=(10, 6))
-    sns.lineplot(
-        data=df_grouped,
-        x="Date",
-        y="tj_stuff_plus",
-        hue='Pitchtype',
-        ax=ax
-    )
-    ax.set_title(f"Average TJStuff+ by Date for {selected_pitcher}")
+    for pitch_type, g in df_grouped.groupby("Pitchtype"):
+        color = color_map.get(pitch_type, "#7f7f7f")
+        full = g["n"] >= MIN_STUFF_N
+        ax.plot(g["Date"], g["stuff"], color=color, alpha=0.5)
+        ax.scatter(g.loc[full, "Date"], g.loc[full, "stuff"], color=color, label=pitch_type, zorder=3)
+        ax.scatter(g.loc[~full, "Date"], g.loc[~full, "stuff"], facecolors="none", edgecolors="grey", zorder=3)
+        for date, y, n in zip(g["Date"], g["stuff"], g["n"]):
+            ax.annotate(str(n), (date, y), textcoords="offset points", xytext=(0, 6), ha="center",
+                        fontsize=8, color=color if n >= MIN_STUFF_N else "grey")
+    ax.legend(title="Pitch type")
+    ax.set_title(f"Average {STUFF_LABEL} by Date for {selected_pitcher} "
+                 f"(labels: pitches; hollow: under {MIN_STUFF_N})")
     ax.set_xlabel("Date")
-    ax.set_ylabel("TJStuff+")
+    ax.set_ylabel(STUFF_TITLE)
     # Set static y-axis limits
     ax.set_ylim(60, 125)
     plt.xticks(rotation=45)
@@ -1006,12 +996,15 @@ def calculate_pitch_metrics(pitcher_data):
         'Relheight', 'Relside', 'Extension', 'Vertapprangle', 'Horzapprangle'
     ]
 
-    # If we have 'tj_stuff_plus', compute the average; otherwise create an empty Series
-    if 'tj_stuff_plus' in pitcher_data.columns:
-        stuff_plus_mean = grouped['tj_stuff_plus'].mean().round(1).rename('TJStuff+')
-        stuff_plus_mean = stuff_plus_mean.reindex(index_template)
+    # Stuff+ mean with its pitch count and the model's xRV/100; NaN when Stuff+ is absent
+    if 'Stuff_plus' in pitcher_data.columns:
+        stuff_n = grouped['Stuff_plus'].count().rename('Stuff+ n').reindex(index_template)
+        stuff_plus_mean = grouped['Stuff_plus'].mean().round(1).rename(STUFF_LABEL).reindex(index_template)
+        xrv_mean = grouped['xRV_100'].mean().round(2).rename('xRV/100').reindex(index_template)
     else:
-        stuff_plus_mean = pd.Series(np.nan, index=index_template, name='TJStuff+')
+        stuff_n = pd.Series(0, index=index_template, name='Stuff+ n')
+        stuff_plus_mean = pd.Series(np.nan, index=index_template, name=STUFF_LABEL)
+        xrv_mean = pd.Series(np.nan, index=index_template, name='xRV/100')
 
     # Mean of the listed columns, grouped by (Pitcher,Pitchtype)
     pitch_type_averages = grouped[avg_cols].mean().round(1).reindex(index_template)
@@ -1094,7 +1087,9 @@ def calculate_pitch_metrics(pitcher_data):
     # -----------------------
     metrics_df = (
         pitch_type_counts.to_frame()
+        .join(stuff_n)
         .join(stuff_plus_mean)
+        .join(xrv_mean)
         .join(max_velocity)
         .join(pitch_type_averages)
         .join(strike_percentages)
@@ -1110,7 +1105,9 @@ def calculate_pitch_metrics(pitcher_data):
     # Rename columns for clarity
     metrics_df.columns = [
         'P',           # # of Pitches
-        'TJStuff+',    # Mean of tj_stuff_plus
+        'Stuff+ n',    # pitches with a Stuff+ grade
+        STUFF_LABEL,   # Mean Stuff+
+        'xRV/100',     # Mean expected run value per 100 pitches (batter view)
         'Max velo',
         'AVG velo',
         'Spinrate',
@@ -1129,6 +1126,9 @@ def calculate_pitch_metrics(pitcher_data):
         'InZone Whiff %',
         'Chase %'
     ]
+    metrics_df['Stuff+ n'] = metrics_df['Stuff+ n'].astype(int)
+    thin = metrics_df['Stuff+ n'] < MIN_STUFF_N
+    metrics_df.loc[thin, [STUFF_LABEL, 'xRV/100']] = np.nan
 
     return metrics_df
 
@@ -1173,7 +1173,7 @@ def generate_pitch_reports_page():
 
 
 # -------------------------------
-# NEW PLOTTING FUNCTION: Rolling 3-Pitch Averages of TJStuff+
+# NEW PLOTTING FUNCTION: Rolling 3-Pitch Averages of Stuff+
 # -------------------------------
 def plot_rolling_3_pitch_averages(df):
     """
@@ -1181,14 +1181,14 @@ def plot_rolling_3_pitch_averages(df):
 
     Process:
     1. Group pitches into bins of 10: <=10, 11-20, 21-30, etc.
-    2. Aggregate by computing mean tj_stuff_plus and Relspeed per pitch type for each bin.
+    2. Aggregate by computing mean Stuff_plus and Relspeed per pitch type for each bin.
     3. Generate plots for each aggregated metric.
     """
     import pandas as pd
     import matplotlib.pyplot as plt
     import streamlit as st
 
-    required_cols = ["tj_stuff_plus", "PitcherPitchNo", "Pitchtype", "Pitcher", "Relspeed"]
+    required_cols = ["Stuff_plus", "PitcherPitchNo", "Pitchtype", "Pitcher", "Relspeed"]
     if df.empty or not all(col in df.columns for col in required_cols):
         st.write("Required columns not found or no data available.")
         return
@@ -1200,20 +1200,20 @@ def plot_rolling_3_pitch_averages(df):
 
     # Aggregate means per group
     df_agg = df_temp.groupby(["Pitcher", "Pitchtype", "PitchGroup"], as_index=False).agg({
-        "tj_stuff_plus": "mean",
+        "Stuff_plus": "mean",
         "Relspeed": "mean"
     })
 
     pitcher_name = df["Pitcher"].iloc[0] if "Pitcher" in df.columns else "Selected Pitcher"
 
-    # Plot tj_stuff_plus
+    # Plot Stuff_plus
     fig1, ax1 = plt.subplots(figsize=(10, 6))
     for pitch_type in df_agg['Pitchtype'].dropna().unique():
         df_plot = df_agg[df_agg['Pitchtype'] == pitch_type].sort_values("PitchGroup")
-        ax1.plot(df_plot["PitchGroup"], df_plot["tj_stuff_plus"], marker="o", label=pitch_type)
+        ax1.plot(df_plot["PitchGroup"], df_plot["Stuff_plus"], marker="o", label=pitch_type)
     ax1.set_title(f"Avg Stuff+ by Pitch Count for {pitcher_name}")
     ax1.set_xlabel("Pitch Count")
-    ax1.set_ylabel("Average Stuff+")
+    ax1.set_ylabel(STUFF_TITLE)
     ax1.legend(title="Pitch Type")
 
     # Plot Relspeed
@@ -1246,19 +1246,43 @@ def display_pitch_classification():
     st.write(f"### Pitch classification for {selected_pitcher}")
     st.caption("Pitch types come from a spline multinomial logit trained on operator-tagged TrackMan "
                "pitches, then split into shapes per pitcher. Pitches whose top class probability is "
-               "under 0.6 are flagged for a second look.")
+               "under 0.6 are flagged for a second look. "
+               f"{STUFF_LABEL}: mean 100, SD 10 within each pitch type on 17,031 2025 pitches. "
+               "xRV/100: the same model's expected run value per 100 pitches, batter view "
+               "(lower favors the pitcher), on one scale for every pitch type.")
     summary = (d.groupby("Pitchtype")
                  .agg(Pitches=("Pitchtype", "size"), Mean_confidence=("Pitch_confidence", "mean"),
                       Flagged=("Low_confidence", "sum"), Velo=("Relspeed", "mean"),
                       IVB=("Inducedvertbreak", "mean"), HB=("Horzbreak", "mean"),
-                      Stuff_plus=("tj_stuff_plus", "mean"))
+                      Stuff_n=("Stuff_plus", "count"), Stuff_plus=("Stuff_plus", "mean"),
+                      xRV_100=("xRV_100", "mean"))
                  .round(2).sort_values("Pitches", ascending=False))
+    summary.loc[summary["Stuff_n"] < MIN_STUFF_N, ["Stuff_plus", "xRV_100"]] = np.nan
+    summary = summary.rename(columns={"Stuff_n": "Stuff+ n", "Stuff_plus": STUFF_LABEL, "xRV_100": "xRV/100"})
     st.dataframe(summary, width="stretch")
     st.write(f"{len(flagged)} of {len(d)} pitches flagged ({len(flagged) / max(len(d), 1):.1%}).")
     if not flagged.empty:
-        cols = [c for c in ["Date", "Pitcherabbrevname", "Pitchtype", "Taggedpitchtype", "Pitch_confidence",
+        cols = [c for c in ["Date", "Pitcherabbrevname", "Pitchtype", "Pitch_confidence", "Stuff_plus", "xRV_100",
+                            "Pitchtype_2", "Pitch_confidence_2", "Stuff_plus_2", "xRV_100_2", "Taggedpitchtype",
                             "Relspeed", "Spinrate", "Inducedvertbreak", "Horzbreak"] if c in flagged.columns]
-        st.dataframe(flagged[cols].sort_values("Pitch_confidence"), width="stretch")
+        st.dataframe(flagged[cols].sort_values("Pitch_confidence").round(2).rename(columns={
+            "Pitchtype": "Top type", "Pitch_confidence": "Top prob.", "Stuff_plus": "Stuff+ as top",
+            "xRV_100": "xRV/100 as top", "Pitchtype_2": "Second type", "Pitch_confidence_2": "Second prob.",
+            "Stuff_plus_2": "Stuff+ as second", "xRV_100_2": "xRV/100 as second"}), width="stretch")
+    sl = d[d["Pitchtype"].isin(["slider", "sweeper"])]
+    if "Batterside" in sl.columns and "Pitcherthrows" in sl.columns:
+        sl = sl[sl["Batterside"].isin(["Left", "Right"])]
+        if not sl.empty:
+            sl = sl.assign(Batter=np.where(sl["Batterside"].eq(sl["Pitcherthrows"]), "same hand", "opposite hand"))
+            split = (sl.groupby(["Pitchtype", "Batter"])
+                       .agg(Pitches=("Pitchtype", "size"), Swings=("Swing", "sum"), Whiffs=("Whiff", "sum"),
+                            Stuff_n=("Stuff_plus", "count"), Stuff_plus=("Stuff_plus", "mean"),
+                            xRV_100=("xRV_100", "mean")))
+            split["Whiff %"] = 100 * split["Whiffs"] / split["Swings"].where(split["Swings"] > 0)
+            split.loc[split["Stuff_n"] < MIN_STUFF_N, ["Stuff_plus", "xRV_100"]] = np.nan
+            st.write("#### Slider and sweeper by batter hand")
+            st.dataframe(split.round(2).rename(columns={"Stuff_n": "Stuff+ n", "Stuff_plus": STUFF_LABEL,
+                                                        "xRV_100": "xRV/100"}), width="stretch")
     fig, ax = plt.subplots(figsize=(8, 8))
     sns.scatterplot(data=d, x="Horzbreak", y="Inducedvertbreak", hue="Pitchtype", palette=color_map,
                     s=60, edgecolor="black", ax=ax)
@@ -1270,6 +1294,45 @@ def display_pitch_classification():
     ax.axhline(0, color="grey", linestyle="--")
     ax.set_title("Movement by model pitch type, low-confidence pitches marked")
     st.pyplot(fig)
+
+
+@st.cache_data(show_spinner="Comparing the loaded file with the training data")
+def diagnostics(path: str) -> pd.DataFrame:
+    return monitoring.run_checks(monitoring.read_trackman(path), load_models(), monitoring.load_reference())
+
+
+SEVERITY = {"alert": 0, "warn": 1, "ok": 2}
+
+
+def display_diagnostics():
+    """The whole loaded file against the data the classifier and Stuff+ were trained on."""
+    ref = monitoring.load_reference()
+    c, s = ref["classifier"], ref["stuff"]
+    t = diagnostics(DATA_PATH)
+    st.write(f"### Loaded file vs training data: {monitoring.overall(t)}")
+    st.caption(f"Loaded file: {len(df):,} pitches, {df['Pitcherabbrevname'].nunique()} pitchers. "
+               f"Classifier training: {c['n_pitches']:,} tagged pitches, {c['n_pitchers']} pitchers, "
+               f"{c['dates'][0]} to {c['dates'][1]}, team codes {', '.join(c['teams'])}. "
+               f"Stuff+ scale reference: {s['n_pitches']:,} pitches, {s['n_pitchers']} pitchers.")
+    if t.empty:
+        st.info(f"No checks ran: the file lacks {', '.join(monitoring.missing_columns(monitoring.read_trackman(DATA_PATH))) or 'scoreable pitches'}.")
+        return
+    st.write(" | ".join(f"{k}: {v}" for k, v in t["Status"].value_counts().items()))
+    st.dataframe(pd.DataFrame([
+        ("share outside training p1 to p99, per input", monitoring.RANGE_WARN, monitoring.RANGE_ALERT),
+        ("PSI per input (10 training-decile bins)", monitoring.PSI_WARN, monitoring.PSI_ALERT),
+        ("predicted class mix, total variation distance", monitoring.CLASS_TVD_WARN, monitoring.CLASS_TVD_ALERT),
+        ("low-confidence rate minus training", monitoring.LOWCONF_WARN, monitoring.LOWCONF_ALERT),
+        ("AutoPitchType disagreement minus training", monitoring.AUTO_WARN, monitoring.AUTO_ALERT),
+        ("share of pitches from team codes not in training", monitoring.UNSEEN_TEAM_WARN, monitoring.UNSEEN_TEAM_ALERT),
+    ], columns=["Check", "warn above", "alert above"]), hide_index=True, width="stretch")
+    st.caption(f"Checks on fewer than {monitoring.MIN_MONITOR_N} pitches show their n instead of a status.")
+    fmt = lambda v: f"{v:.3f}" if isinstance(v, float) else str(v)  # noqa: E731
+    for group, g in t.groupby("Group", sort=False):
+        st.write(f"#### {group}")
+        g = g.assign(Loaded=g["Loaded"].map(fmt), Training=g["Training"].map(fmt),
+                     order=g["Status"].map(SEVERITY).fillna(3)).sort_values("order", kind="stable")
+        st.dataframe(g.drop(columns=["Group", "order"]), hide_index=True, width="stretch")
 
 
 # Streamlit Page Navigation
@@ -1289,7 +1352,8 @@ pages = {
     "Stuff+ Over Time": plot_rolling_stuff_plus,  # ← ADD THIS
     "Tilt Plots": create_polar_plots,
     "Ideal Pitch Locations": plot_ideal_pitch_locations,
-    "Raw Data": display_raw_data
+    "Raw Data": display_raw_data,
+    "Data Diagnostics": display_diagnostics,
 }
 selected_page = st.sidebar.radio("Select Plot", list(pages.keys()))
 

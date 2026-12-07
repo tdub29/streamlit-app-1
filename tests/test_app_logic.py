@@ -1,0 +1,115 @@
+"""Release-point display, cutter-primary pitchers, Stuff+ minimum n, alternate-label grading,
+and the drift monitor and its CLI."""
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import golden
+
+pm = golden.pitch_model
+needs_sample = pytest.mark.skipif(not golden.RAW.exists(), reason="TrackMan sample not present")
+
+
+@pytest.fixture(scope="module")
+def scored():
+    df = golden.load_sample()
+    clf, stuff = golden.load(pm.CLASSIFIER_FILE), golden.load(pm.STUFF_FILE)
+    return df, pm.classify(df, clf), stuff
+
+
+def test_report_release_point_uses_trumedia_relx_convention():
+    import pitcher_reports as pr
+    # TrackMan RelSide +1.5 ft (RHP, first-base side) is TruMedia RelX -18 in; height 5.75 ft is 69 in
+    assert pr.release_in(pd.DataFrame({"Relheight": [5.5, 6.0], "Relside": [1.5, 1.5]})) == {"RelZ": 69.0, "RelX": -18.0}
+
+
+def test_report_table_hides_stuff_below_min_n():
+    import pitcher_reports as pr
+    n_big, n_small = pm.MIN_STUFF_N, pm.MIN_STUFF_N - 1
+    rows = n_big + n_small
+    df = pd.DataFrame({"Pitchtype": ["fastball"] * n_big + ["slider"] * n_small, "Stuff_plus": 105.0,
+                       "Delta_run_exp": 0.0, "Strike": True, "Comploc": True, "Swing": False, "Whiff": False,
+                       "Inzone": True, "Relspeed": 90.0, "Extension": 6.0, "Horzapprangle": 1.0,
+                       "Vertapprangle": -5.0, "Inducedvertbreak": 15.0, "Horzbreak": 8.0, "Relheight": 6.0,
+                       "Relside": 2.0}, index=range(rows))
+    labels, metrics, cells, _ = pr.compute_bottom_row_summary(df)
+    row = {lab: dict(zip(metrics, c)) for lab, c in zip(labels, cells)}
+    assert row["fastball"]["Stuff+ vs type"] == "105.0" and row["slider"]["Stuff+ vs type"] == "-"
+    assert row["fastball"]["Stuff+ n"] == str(n_big) and row["slider"]["Stuff+ n"] == str(n_small)
+    assert row["fastball"]["RelX"] == "-24.0" and row["fastball"]["RelZ"] == "72.0"
+
+
+@needs_sample
+def test_cutter_primary_pitcher_gets_no_stuff_plus(scored):
+    """Documents today's behavior: Stuff+ takes its fastball reference from the pitcher's most-used
+    four-seam or sinker. A pitcher whose fastballs are all cutters has no reference, so every one
+    of his pitches gets NaN Stuff+; other pitchers are unaffected. The Stuff+ reference set never
+    used a cutter as the reference (FF/SI/FA only), so the app does not substitute one. No pitcher
+    in the bundled file is cutter-primary: all 8,302 classified pitches get Stuff+."""
+    df, cls, stuff = scored
+    base = pm.stuff_plus(df, cls["Pitch_shape"], stuff)
+    assert base.notna().sum() == cls["Pitch_shape"].notna().sum() == 8302
+    pid = df["Pitcherid"].value_counts().index[0]
+    shape = cls["Pitch_shape"].copy()
+    mine = df["Pitcherid"].eq(pid)
+    shape[mine & shape.isin(["4S", "SI"])] = "CT"
+    s = pm.stuff_plus(df, shape, stuff)
+    assert s[mine & shape.notna()].isna().all()
+    assert s[~mine].equals(base[~mine])
+
+
+@needs_sample
+def test_second_label_grading_leaves_top_label_stuff_unchanged(scored):
+    df, cls, stuff = scored
+    low = cls["Low_confidence"].astype(bool)
+    assert low.any() and cls.loc[low, "Pitch_shape_2"].notna().all()
+    assert (cls.loc[low, "Pitch_confidence_2"] <= cls.loc[low, "Pitch_confidence"]).all()
+    alt = cls["Pitch_shape_2"].where(low)
+    s2 = pm.stuff_plus(df, cls["Pitch_shape"], stuff, alt)
+    assert s2[low].notna().all() and s2[~low].isna().all()
+    # grading every pitch as its own shape through score_shape reproduces the shipped Stuff+
+    base = pm.stuff_plus(df, cls["Pitch_shape"], stuff)
+    assert base.equals(pm.stuff_plus(df, cls["Pitch_shape"], stuff, cls["Pitch_shape"]))
+    assert not cls.loc[low, "Pitch_shape_2"].eq(cls.loc[low, "Pitch_shape"]).any()
+
+
+def test_psi_and_range_share_on_the_reference_sample_itself():
+    import monitoring as mon
+    x = np.random.default_rng(0).normal(size=5000)
+    r = mon.profile(x)
+    assert mon.psi(r, x) == pytest.approx(0.0, abs=1e-12)
+    assert mon.outside_share(r, x) == pytest.approx(0.02, abs=0.001)
+    assert mon.psi(r, x + 1.0) > mon.PSI_ALERT
+    assert mon.status(0.3, 0.1, 0.25, 50) == f"n < {mon.MIN_MONITOR_N}"
+    assert [mon.status(v, 0.1, 0.25, 500) for v in (0.05, 0.2, 0.3)] == ["ok", "warn", "alert"]
+
+
+def test_reference_file_holds_aggregates_only():
+    import monitoring as mon
+    ref = mon.load_reference()
+    c = ref["classifier"]
+    assert set(c["inputs"]) == set(golden.load(pm.CLASSIFIER_FILE)["features"])
+    assert set(ref["stuff"]["inputs"]) == set(golden.load(pm.STUFF_FILE)["features"])
+    assert abs(sum(c["class_mix"].values()) - 1) < 1e-9 and c["teams"] and 0 < c["low_conf_rate"] < 1
+    assert all(set(v) == {"n", "quantiles", "edges", "share"} for v in c["inputs"].values())
+    assert "PitchUID" not in json.dumps(ref) and len(json.dumps(ref)) < 100_000
+
+
+@needs_sample
+def test_cli_exit_codes(tmp_path):
+    from scripts import check_drift
+    sample = pd.read_csv(golden.RAW, low_memory=False)
+    tor = sample[sample["PitcherTeam"].eq("SAN_TOR")]
+    other = sample[~sample["PitcherTeam"].eq("SAN_TOR")]
+    (tmp_path / "other.csv").write_text(other.to_csv(index=False))
+    assert check_drift.main([str(tmp_path / "other.csv")]) == 1  # batting-practice throwers: unseen team
+    (tmp_path / "broken.csv").write_text(tor.drop(columns=["SpinRate"]).head(50).to_csv(index=False))
+    assert check_drift.main([str(tmp_path / "broken.csv")]) == 2
+    assert check_drift.main([str(tmp_path / "absent.csv")]) == 2
+    out = tmp_path / "t.json"
+    check_drift.main([str(tmp_path / "other.csv"), "--json", str(out)])
+    t = pd.DataFrame(json.loads(out.read_text()))
+    team = t[t["Check"].eq("share of pitches from team codes not in training")]
+    assert team["Status"].tolist() == ["alert"] and team["Loaded"].tolist() == [1.0]
