@@ -53,9 +53,9 @@ def score(df: pd.DataFrame | None = None, models: dict | None = None) -> pd.Data
                                            "whiff": "whiff_model_grouped_training.joblib",
                                            "rv": "rv_with_plateloc.joblib"}.items()}
     out = pitch_model.classify(df, m["classifier"])[["Pitch_class", "Pitch_shape", "Pitchtype",
-                                                    "Pitch_confidence", "Low_confidence"]].copy()
-    out["tj_stuff_plus"] = pitch_model.stuff_plus(df, out["Pitch_shape"], m["stuff"])
-    f = pitch_model.stuff_features(df, out["Pitch_shape"])
+                                                    "Pitch_confidence", "Low_confidence", "Pitch_shape_ref"]].copy()
+    out["tj_stuff_plus"] = pitch_model.stuff_plus(df, out["Pitch_shape_ref"], m["stuff"], out["Pitch_shape"])
+    f = pitch_model.stuff_features(df, out["Pitch_shape_ref"], out["Pitch_shape"])
     feats = m["stuff"]["features"]
     ok = f[feats].notna().all(axis=1)
     out["xWhiff"] = np.nan

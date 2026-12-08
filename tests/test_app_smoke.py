@@ -76,8 +76,9 @@ def test_classifier_scores_or_marks_unclassified(sample):
     gone = pitch_model.classify(df.drop(columns=["Spinrate"]), bundle)
     assert gone["Pitchtype"].eq("unclassified").all() and gone["Pitch_confidence"].isna().all()
     stuff = joblib.load(APP / "models" / pitch_model.STUFF_FILE)
-    s = pitch_model.stuff_plus(df, out["Pitch_shape"], stuff)
+    s = pitch_model.stuff_plus(df, out["Pitch_shape_ref"], stuff, out["Pitch_shape"])
     assert s.notna().mean() > 0.9
     assert s.dropna().between(20, 180).all()
-    assert pitch_model.stuff_plus(df.drop(columns=["Extension"]), out["Pitch_shape"], stuff).isna().all()
+    assert pitch_model.stuff_plus(df.drop(columns=["Extension"]), out["Pitch_shape_ref"], stuff,
+                                  out["Pitch_shape"]).isna().all()
     assert np.isfinite(s.dropna()).all()

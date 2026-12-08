@@ -44,18 +44,19 @@ def test_report_table_hides_stuff_below_min_n():
 @needs_sample
 def test_cutter_primary_pitcher_gets_no_stuff_plus(scored):
     """Documents today's behavior: Stuff+ takes its fastball reference from the pitcher's most-used
-    four-seam or sinker. A pitcher whose fastballs are all cutters has no reference, so every one
-    of his pitches gets NaN Stuff+; other pitchers are unaffected. The Stuff+ reference set never
-    used a cutter as the reference (FF/SI/FA only), so the app does not substitute one. No pitcher
-    in the bundled file is cutter-primary: all 8,302 classified pitches get Stuff+."""
+    four-seam or sinker (Pitch_shape_ref). A pitcher whose fastballs are all cutters has no
+    reference, so every one of his pitches gets NaN Stuff+; other pitchers are unaffected. The
+    Stuff+ reference set never used a cutter as the reference (FF/SI/FA only), so the app does not
+    substitute one. No pitcher in the bundled file is cutter-primary: all 8,302 classified pitches
+    get Stuff+."""
     df, cls, stuff = scored
-    base = pm.stuff_plus(df, cls["Pitch_shape"], stuff)
+    base = pm.stuff_plus(df, cls["Pitch_shape_ref"], stuff, cls["Pitch_shape"])
     assert base.notna().sum() == cls["Pitch_shape"].notna().sum() == 8302
     pid = df["Pitcherid"].value_counts().index[0]
-    shape = cls["Pitch_shape"].copy()
+    shape = cls["Pitch_shape_ref"].copy()
     mine = df["Pitcherid"].eq(pid)
     shape[mine & shape.isin(["4S", "SI"])] = "CT"
-    s = pm.stuff_plus(df, shape, stuff)
+    s = pm.stuff_plus(df, shape, stuff, cls["Pitch_shape"])
     assert s[mine & shape.notna()].isna().all()
     assert s[~mine].equals(base[~mine])
 
@@ -75,9 +76,9 @@ def test_second_label_grading_leaves_top_label_stuff_unchanged(scored):
             <= adj(cls.loc[low, "Pitch_confidence"], cls.loc[low, "Pitch_shape"])).all()
     assert cls.loc[low, "Pitch_shape"].map(FAMILY).eq(cls.loc[low, "Pitch_class"]).all()
     alt = cls["Pitch_shape_2"].where(low)
-    s2 = pm.stuff_plus(df, cls["Pitch_shape"], stuff, alt)
+    s2 = pm.stuff_plus(df, cls["Pitch_shape_ref"], stuff, alt)
     assert s2[low].notna().all() and s2[~low].isna().all()
-    # grading every pitch as its own shape through score_shape reproduces the shipped Stuff+
+    # score_shape defaults to shape
     base = pm.stuff_plus(df, cls["Pitch_shape"], stuff)
     assert base.equals(pm.stuff_plus(df, cls["Pitch_shape"], stuff, cls["Pitch_shape"]))
     assert not cls.loc[low, "Pitch_shape_2"].eq(cls.loc[low, "Pitch_shape"]).any()

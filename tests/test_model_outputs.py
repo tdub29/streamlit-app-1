@@ -2,8 +2,9 @@
 fixture (tests/fixtures/model_outputs.csv.gz). The only intended change since then is the decision
 rule: the shown class is the highest log-probability plus a per-class offset. So the classifier's
 probabilities equal 2916c01's (tests/fixtures/classifier_proba_2916c01.csv.gz), the labels are that
-rule applied to them, and a Stuff+ or xWhiff value moves only on a pitch whose shown shape changed
-or whose pitcher's fastball reference changed. The run-value model does not read the label."""
+rule applied to them. Stuff+ and xWhiff take the fastball reference from the shapes of the
+highest-probability class, which are 2916c01's shapes, so a value moves only on a pitch whose shown
+shape changed. The run-value model does not read the label."""
 import numpy as np
 import pandas as pd
 import pytest
@@ -52,12 +53,14 @@ def test_changes_since_2916c01_are_the_decision_rule():
     assert got.loc[unscored, "Pitchtype"].eq("unclassified").all()
     assert want.loc[unscored, "Pitch_class"].isna().all()
 
-    # Stuff+ and xWhiff move only with the shown shape or the pitcher's fastball reference
-    shape_moved = ~same(got["Pitch_shape"], want["Pitch_shape"])
+    # Stuff+ and xWhiff: the fastball reference is 2916c01's, so they move only with the shown shape
+    assert same(got["Pitch_shape_ref"], want["Pitch_shape"]).all()
     refs = ["speed_diff", "az_diff", "ax_diff"]
-    old, new = pm.stuff_features(df, want["Pitch_shape"]), pm.stuff_features(df, got["Pitch_shape"])
-    ref_moved = (~same(old[refs], new[refs])).any(axis=1).groupby(old["pitcher"]).transform("any").astype(bool)
+    old = pm.stuff_features(df, want["Pitch_shape"])
+    new = pm.stuff_features(df, got["Pitch_shape_ref"], got["Pitch_shape"])
+    assert same(old[refs], new[refs]).all().all()
+    shape_moved = ~same(got["Pitch_shape"], want["Pitch_shape"])
     for c in ("tj_stuff_plus", "xWhiff"):
         changed = ~same(got[c], want[c])
-        assert changed.any() and not (changed & ~shape_moved & ~ref_moved).any(), c
+        assert changed.any() and not (changed & ~shape_moved).any(), c
     assert same(got["rv_plateloc"], want["rv_plateloc"]).all()
