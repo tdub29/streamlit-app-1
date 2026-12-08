@@ -281,14 +281,16 @@ def build_frame(path: str) -> pd.DataFrame:
     cls = pitch_model.classify(raw_df, models["classifier"])
     for col in cls.columns:
         df[col] = cls[col].values
-    df["Stuff_plus"] = pitch_model.stuff_plus(raw_df, df["Pitch_shape"], models["stuff"]).values
-    df["xRV_100"] = 100 * pitch_model.stuff_runs(raw_df, df["Pitch_shape"], models["stuff"])[0].values
+    # Fastball reference from the highest-probability class's shapes; each pitch graded as its shown shape.
+    ref = df["Pitch_shape_ref"]
+    df["Stuff_plus"] = pitch_model.stuff_plus(raw_df, ref, models["stuff"], df["Pitch_shape"]).values
+    df["xRV_100"] = 100 * pitch_model.stuff_runs(raw_df, ref, models["stuff"], df["Pitch_shape"])[0].values
     # Low-confidence pitches are also graded as their runner-up type (second under the decision rule).
     alt = df["Pitch_shape_2"].where(df["Low_confidence"].astype(bool))
-    df["Stuff_plus_2"] = pitch_model.stuff_plus(raw_df, df["Pitch_shape"], models["stuff"], alt).values
-    df["xRV_100_2"] = 100 * pitch_model.stuff_runs(raw_df, df["Pitch_shape"], models["stuff"], alt)[0].values
+    df["Stuff_plus_2"] = pitch_model.stuff_plus(raw_df, ref, models["stuff"], alt).values
+    df["xRV_100_2"] = 100 * pitch_model.stuff_runs(raw_df, ref, models["stuff"], alt)[0].values
     try:
-        wf = pitch_model.stuff_features(raw_df, df["Pitch_shape"])
+        wf = pitch_model.stuff_features(raw_df, ref, df["Pitch_shape"])
         feats = models["stuff"]["features"]
         okw = wf[feats].notna().all(1)
         df["xWhiff"] = np.nan

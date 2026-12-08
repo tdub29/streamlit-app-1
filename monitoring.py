@@ -124,7 +124,8 @@ def run_checks(df: pd.DataFrame, models: dict, ref: dict) -> pd.DataFrame:
                     int(pid[scored][both].nunique()), status(dis - cref["auto_disagree"], AUTO_WARN, AUTO_ALERT, nb))
 
     sref, sb = ref["stuff"], models["stuff"]
-    sf = pitch_model.stuff_features(df, cls["Pitch_shape"]) if not missing_columns(df) and len(df) else None
+    sf = (pitch_model.stuff_features(df, cls["Pitch_shape_ref"], cls["Pitch_shape"])
+          if not missing_columns(df) and len(df) else None)
     if sf is not None:
         sf = sf[sf[sb["features"]].notna().all(axis=1) & sf["shape"].notna()]
         n2, p2 = len(sf), int(sf["pitcher"].nunique())
@@ -134,7 +135,7 @@ def run_checks(df: pd.DataFrame, models: dict, ref: dict) -> pd.DataFrame:
                 add("Stuff+ input", f"{c}: share outside training p1 to p99", outside_share(r, x), 0.02, n2, p2,
                     status(outside_share(r, x), RANGE_WARN, RANGE_ALERT, n2))
                 add("Stuff+ input", f"{c}: PSI", psi(r, x), 0.0, n2, p2, status(psi(r, x), PSI_WARN, PSI_ALERT, n2))
-        st = pitch_model.stuff_plus(df, cls["Pitch_shape"], sb)
+        st = pitch_model.stuff_plus(df, cls["Pitch_shape_ref"], sb, cls["Pitch_shape"])
         fam = cls["Pitch_shape"].map(pitch_model.STUFF_FAMILY)
         for k in sorted(fam.dropna().unique()):
             v = st[fam.eq(k)].dropna()

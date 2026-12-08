@@ -41,7 +41,7 @@ So much of this repo is thanks to the great work of Thomas Nestico, Kyle Bland, 
 ### Models and artifacts
 
 - **Pitch classifier**: `models/pitch_classifier.joblib` (see Pitch labels).
-- **Stuff+**: `models/stuff_plus.joblib`, a LightGBM model of per-pitch run value from velocity, spin, extension, movement, release point and the differences from the pitcher's primary fastball. Stuff+ is scaled to mean 100 and SD 10 within each pitch type on 17,031 2025 pitches; the fastball reference is the pitcher's most-used four-seam or sinker by the classifier's shapes. Release side is sign-flipped to match the TruMedia data it trained on. xRV/100 is the same model's run value per 100 pitches.
+- **Stuff+**: `models/stuff_plus.joblib`, a LightGBM model of per-pitch run value from velocity, spin, extension, movement, release point and the differences from the pitcher's primary fastball. Stuff+ is scaled to mean 100 and SD 10 within each pitch type on 17,031 2025 pitches; the fastball reference is the pitcher's most-used four-seam or sinker by the classifier's shapes, with each pitch typed by its highest-probability class (no offsets). Release side is sign-flipped to match the TruMedia data it trained on. xRV/100 is the same model's run value per 100 pitches.
 - **Whiff model**: `models/whiff_model_grouped_training.joblib` (xWhiff).
 - **Run value model**: `models/rv_with_plateloc.joblib` (Ideal Pitch Locations).
 - **Training-data reference**: `models/reference_profile.json`, aggregates only, written by `scripts/build_reference.py` from the models' training data. The Data Diagnostics page and `python scripts/check_drift.py <TrackMan CSV>` compare a file with it (CLI exit 1 on an alert, 2 on an unreadable file or missing columns).

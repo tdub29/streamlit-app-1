@@ -5,7 +5,8 @@ pitch_classifier.py and src/portal/stuff_velo.py) and exported as joblib bundles
 models/. The feature code below is a copy of that repo's, kept in step by hand: the
 classifier uses label-free fastball-relative features with LHP mirroring; the shown class is
 the highest log-probability plus a fixed per-class offset (DECISION_OFFSETS), then a per-pitcher
-shape split (four-seam/sinker, slider/sweeper, changeup/splitter).
+shape split (four-seam/sinker, slider/sweeper, changeup/splitter). Stuff+ takes each pitcher's
+fastball reference from the shapes of the highest-probability class (no offsets).
 
 Inputs are TrackMan rows with the app's capitalized headers (Relspeed, Spinrate,
 Spinaxis, Inducedvertbreak, Horzbreak, Relheight, Relside, Extension, Pitcherthrows).
@@ -100,7 +101,8 @@ def _empty(index) -> pd.DataFrame:
     return pd.DataFrame({"Pitch_class": obj(None), "Pitch_shape": obj(None), "Pitchtype": obj("unclassified"),
                          "Pitch_confidence": num(),
                          "Low_confidence": pd.Series(False, index=index, dtype=bool),
-                         "Pitch_shape_2": obj(None), "Pitchtype_2": obj(None), "Pitch_confidence_2": num()},
+                         "Pitch_shape_2": obj(None), "Pitchtype_2": obj(None), "Pitch_confidence_2": num(),
+                         "Pitch_shape_ref": obj(None)},
                         index=index)
 
 
@@ -142,7 +144,8 @@ def decide(proba: np.ndarray, classes) -> tuple[np.ndarray, np.ndarray]:
 def classify(df: pd.DataFrame, bundle: dict) -> pd.DataFrame:
     """Per-pitch class (decide()), shape, app pitch name, the shown class's probability and the
     low-confidence flag (that probability under bundle["low_conf"]), plus the runner-up class
-    (shape from the pitch's own value) and its probability."""
+    (shape from the pitch's own value) and its probability. Pitch_shape_ref is the shape of the
+    highest-probability class (no offsets): the Stuff+ fastball reference (stuff_features shape)."""
     out = _empty(df.index)
     f = classifier_frame(df, bundle["features"])
     if f.empty:
@@ -162,14 +165,16 @@ def classify(df: pd.DataFrame, bundle: dict) -> pd.DataFrame:
     out.loc[f.index, "Pitch_shape_2"] = shape2
     out.loc[f.index, "Pitchtype_2"] = shape2.map(APP_NAME)
     out.loc[f.index, "Pitch_confidence_2"] = proba[rows, second]
+    out.loc[f.index, "Pitch_shape_ref"] = shape_subtype(pd.Series(classes[proba.argmax(1)], index=f.index), f)
     return out
 
 
 def stuff_features(df: pd.DataFrame, shape: pd.Series, score_shape: pd.Series | None = None) -> pd.DataFrame:
     """Stuff+ inputs from TrackMan, with the fastball reference taken from classifier shapes
-    (most-used of four-seam/sinker per pitcher, ties to the faster), not AutoPitchType.
-    score_shape (default: shape) sets is_fastball, so a pitch can be graded as another type
-    while the pitcher's fastball reference stays the same."""
+    (most-used of four-seam/sinker per pitcher, ties to the faster), not AutoPitchType; the app
+    passes classify()'s Pitch_shape_ref. score_shape (default: shape; the app passes the shown
+    shape) sets is_fastball, so a pitch can be graded as another type while the pitcher's
+    fastball reference stays the same."""
     hand = df["Pitcherthrows"].replace({"R": "Right", "L": "Left"})
     lhp = hand.eq("Left").to_numpy()
     f = pd.DataFrame({
