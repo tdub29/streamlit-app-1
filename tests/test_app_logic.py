@@ -60,12 +60,20 @@ def test_cutter_primary_pitcher_gets_no_stuff_plus(scored):
     assert s[~mine].equals(base[~mine])
 
 
+FAMILY = {"4S": "FB", "SI": "FB", "CT": "CT", "SL": "SL", "SW": "SL", "CB": "CB", "CH": "CH", "FS": "CH"}
+
+
 @needs_sample
 def test_second_label_grading_leaves_top_label_stuff_unchanged(scored):
     df, cls, stuff = scored
     low = cls["Low_confidence"].astype(bool)
     assert low.any() and cls.loc[low, "Pitch_shape_2"].notna().all()
-    assert (cls.loc[low, "Pitch_confidence_2"] <= cls.loc[low, "Pitch_confidence"]).all()
+    assert (cls.loc[low, "Pitch_confidence"] < 0.6).all() and not (cls.loc[~low, "Pitch_confidence"] < 0.6).any()
+    # the runner-up ranks second on log-probability plus offset; its probability may be the higher one
+    adj = lambda p, s: np.log(p.astype(float)) + s.map(FAMILY).map(pm.DECISION_OFFSETS)  # noqa: E731
+    assert (adj(cls.loc[low, "Pitch_confidence_2"], cls.loc[low, "Pitch_shape_2"])
+            <= adj(cls.loc[low, "Pitch_confidence"], cls.loc[low, "Pitch_shape"])).all()
+    assert cls.loc[low, "Pitch_shape"].map(FAMILY).eq(cls.loc[low, "Pitch_class"]).all()
     alt = cls["Pitch_shape_2"].where(low)
     s2 = pm.stuff_plus(df, cls["Pitch_shape"], stuff, alt)
     assert s2[low].notna().all() and s2[~low].isna().all()

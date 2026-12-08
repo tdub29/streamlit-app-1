@@ -112,7 +112,7 @@ def run_checks(df: pd.DataFrame, models: dict, ref: dict) -> pd.DataFrame:
         for k in clf["classes"]:
             add("Classifier output", f"share predicted {k}", mix[k], cref["class_mix"][k], ns, ps, "-")
         low = float(cls.loc[scored, "Low_confidence"].mean())
-        add("Classifier output", f"low-confidence rate (max probability < {clf['low_conf']})", low,
+        add("Classifier output", f"low-confidence rate (shown-class probability < {clf['low_conf']})", low,
             cref["low_conf_rate"], ns, ps, status(low - cref["low_conf_rate"], LOWCONF_WARN, LOWCONF_ALERT, ns))
         if "Autopitchtype" in df.columns:
             auto = df.loc[scored, "Autopitchtype"].map(AUTO_CLASS)

@@ -42,7 +42,8 @@ def build(portal: Path) -> dict:
     t["team"] = raw["PitcherTeam"].astype(str).to_numpy()
     tr = pc.prepare(t)
     proba = clf["model"].predict_proba(tr[clf["features"]].to_numpy())
-    pred = np.array(clf["classes"])[proba.argmax(1)]
+    top, _ = pitch_model.decide(proba, clf["classes"])
+    pred, conf = np.array(clf["classes"])[top], proba[np.arange(len(top)), top]
     auto = tr["auto"].notna().to_numpy()
     mix = lambda y: {k: float(np.mean(y == k)) for k in clf["classes"]}  # noqa: E731
 
@@ -60,7 +61,7 @@ def build(portal: Path) -> dict:
             "dates": [str(tr["date"].min().date()), str(tr["date"].max().date())],
             "inputs": {c: monitoring.profile(tr[c]) for c in clf["features"]},
             "class_mix": mix(pred), "tag_mix": mix(tr["label"].to_numpy()),
-            "low_conf_rate": float(np.mean(proba.max(1) < clf["low_conf"])),
+            "low_conf_rate": float(np.mean(conf < clf["low_conf"])),
             "auto_disagree": float(np.mean(pred[auto] != tr["auto"].to_numpy()[auto])),
             "auto_n": int(auto.sum()),
             "teams": sorted(tr["team"].unique().tolist()),

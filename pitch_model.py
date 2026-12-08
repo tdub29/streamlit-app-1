@@ -3,8 +3,9 @@
 Both models are trained in the baseball repo (tdub29/portal-app, src/portal/
 pitch_classifier.py and src/portal/stuff_velo.py) and exported as joblib bundles into
 models/. The feature code below is a copy of that repo's, kept in step by hand: the
-classifier uses label-free fastball-relative features with LHP mirroring, then a
-per-pitcher shape split (four-seam/sinker, slider/sweeper, changeup/splitter).
+classifier uses label-free fastball-relative features with LHP mirroring; the shown class is
+the highest log-probability plus a fixed per-class offset (DECISION_OFFSETS), then a per-pitcher
+shape split (four-seam/sinker, slider/sweeper, changeup/splitter).
 
 Inputs are TrackMan rows with the app's capitalized headers (Relspeed, Spinrate,
 Spinaxis, Inducedvertbreak, Horzbreak, Relheight, Relside, Extension, Pitcherthrows).
@@ -28,6 +29,9 @@ RAW = list(TM)
 MIN_STUFF_N = 30  # Stuff+ means over fewer pitches than this are not shown
 STUFF_LABEL = "Stuff+ vs pitch type"
 STUFF_TITLE = "Stuff+ (pitch shape, scaled within pitch type)"
+# Added to each class's log-probability before the argmax that picks the shown class; the
+# probabilities themselves are the model's, unchanged.
+DECISION_OFFSETS = {"FB": 0.0, "CT": 0.5, "SL": -0.5, "CB": 0.25, "CH": 0.5}
 
 
 # ── features (copy of portal.pitch_classifier) ───────────────────────────────
@@ -126,30 +130,38 @@ def rule_shape(cls: pd.Series, f: pd.DataFrame) -> pd.Series:
     return out
 
 
+def decide(proba: np.ndarray, classes) -> tuple[np.ndarray, np.ndarray]:
+    """Column index of the shown class and of the runner-up: the highest and second highest
+    log-probability plus DECISION_OFFSETS (first column wins a tie)."""
+    score = np.log(np.clip(proba, 1e-12, 1)) + np.array([DECISION_OFFSETS[c] for c in classes])
+    top = score.argmax(1)
+    score[np.arange(len(score)), top] = -np.inf
+    return top, score.argmax(1)
+
+
 def classify(df: pd.DataFrame, bundle: dict) -> pd.DataFrame:
-    """Per-pitch class, shape, app pitch name, max probability and low-confidence flag, plus the
-    second most likely class (shape from the pitch's own value) and its probability."""
+    """Per-pitch class (decide()), shape, app pitch name, the shown class's probability and the
+    low-confidence flag (that probability under bundle["low_conf"]), plus the runner-up class
+    (shape from the pitch's own value) and its probability."""
     out = _empty(df.index)
     f = classifier_frame(df, bundle["features"])
     if f.empty:
         return out
     proba = bundle["model"].predict_proba(f[bundle["features"]].to_numpy())
     classes = np.array(bundle["classes"])
-    top = proba.argmax(1)
+    top, second = decide(proba, classes)
+    rows = np.arange(len(proba))
     cls = pd.Series(classes[top], index=f.index)
-    rest = proba.copy()
-    rest[np.arange(len(rest)), top] = -np.inf
-    second = rest.argmax(1)
     shape = shape_subtype(cls, f)
     shape2 = rule_shape(pd.Series(classes[second], index=f.index), f)
     out.loc[f.index, "Pitch_class"] = cls
     out.loc[f.index, "Pitch_shape"] = shape
     out.loc[f.index, "Pitchtype"] = shape.map(APP_NAME)
-    out.loc[f.index, "Pitch_confidence"] = proba.max(1)
-    out.loc[f.index, "Low_confidence"] = proba.max(1) < bundle["low_conf"]
+    out.loc[f.index, "Pitch_confidence"] = proba[rows, top]
+    out.loc[f.index, "Low_confidence"] = proba[rows, top] < bundle["low_conf"]
     out.loc[f.index, "Pitch_shape_2"] = shape2
     out.loc[f.index, "Pitchtype_2"] = shape2.map(APP_NAME)
-    out.loc[f.index, "Pitch_confidence_2"] = proba[np.arange(len(proba)), second]
+    out.loc[f.index, "Pitch_confidence_2"] = proba[rows, second]
     return out
 
 

@@ -1,14 +1,63 @@
-"""Every model output the app shows on the bundled TrackMan file equals the 2916c01 fixture."""
+"""Every model output the app shows on the bundled TrackMan file, audited against the 2916c01
+fixture (tests/fixtures/model_outputs.csv.gz). The only intended change since then is the decision
+rule: the shown class is the highest log-probability plus a per-class offset. So the classifier's
+probabilities equal 2916c01's (tests/fixtures/classifier_proba_2916c01.csv.gz), the labels are that
+rule applied to them, and a Stuff+ or xWhiff value moves only on a pitch whose shown shape changed
+or whose pitcher's fastball reference changed. The run-value model does not read the label."""
+import numpy as np
 import pandas as pd
 import pytest
 
 import golden
 
+pm = golden.pitch_model
+PROBA = golden.APP / "tests" / "fixtures" / "classifier_proba_2916c01.csv.gz"
+OFFSETS = {"FB": 0.0, "CT": 0.5, "SL": -0.5, "CB": 0.25, "CH": 0.5}
 pytestmark = pytest.mark.skipif(not golden.RAW.exists(), reason="TrackMan sample not present")
 
 
-def test_outputs_identical_to_fixture():
+def same(a, b):
+    """Elementwise equal, with missing on both sides counting as equal (plain bool result)."""
+    a, b = a.astype(object), b.astype(object)
+    return ((a == b) | (a.isna() & b.isna())).astype(bool)
+
+
+def test_changes_since_2916c01_are_the_decision_rule():
     want = pd.read_csv(golden.FIXTURE, float_precision="round_trip")
+    p0 = pd.read_csv(PROBA, float_precision="round_trip")
+    df = golden.load_sample()
+    assert want["PitchUID"].tolist() == p0["PitchUID"].tolist() == df["Pitchuid"].tolist()
+    clf = golden.load(pm.CLASSIFIER_FILE)
+    classes = np.array(clf["classes"])
+    f = pm.classifier_frame(df, clf["features"])
+    assert len(f) == p0["p_FB"].notna().sum() == want["Pitch_confidence"].notna().sum() == 8302
+    P = p0.loc[f.index, [f"p_{c}" for c in classes]].to_numpy()
+
+    # probabilities identical to 2916c01, whose labels and confidences were their argmax and max
+    assert np.array_equal(clf["model"].predict_proba(f[clf["features"]].to_numpy()), P)
+    assert (want.loc[f.index, "Pitch_class"].to_numpy() == classes[P.argmax(1)]).all()
+    assert np.array_equal(want.loc[f.index, "Pitch_confidence"].to_numpy(float), P.max(1))
+
+    # labels: the offset rule on those probabilities; confidence and flag: the shown class's probability
     got = golden.score().reset_index(drop=True)
     assert len(got) == len(want) == 8523
-    pd.testing.assert_frame_equal(got[want.columns], want, check_dtype=False, check_exact=True)
+    top = (np.log(np.clip(P, 1e-12, 1)) + np.array([OFFSETS[c] for c in classes])).argmax(1)
+    shown = P[np.arange(len(P)), top]
+    assert (got.loc[f.index, "Pitch_class"].to_numpy() == classes[top]).all()
+    assert np.array_equal(got.loc[f.index, "Pitch_confidence"].to_numpy(float), shown)
+    assert (got.loc[f.index, "Low_confidence"].to_numpy(bool) == (shown < clf["low_conf"])).all()
+    moved = got["Pitch_class"].ne(want["Pitch_class"]) & got["Pitch_class"].notna()
+    assert moved.any() and got.loc[moved, "Low_confidence"].astype(bool).all()  # a moved label is under 0.5
+    unscored = ~got.index.isin(f.index)
+    assert got.loc[unscored, "Pitchtype"].eq("unclassified").all()
+    assert want.loc[unscored, "Pitch_class"].isna().all()
+
+    # Stuff+ and xWhiff move only with the shown shape or the pitcher's fastball reference
+    shape_moved = ~same(got["Pitch_shape"], want["Pitch_shape"])
+    refs = ["speed_diff", "az_diff", "ax_diff"]
+    old, new = pm.stuff_features(df, want["Pitch_shape"]), pm.stuff_features(df, got["Pitch_shape"])
+    ref_moved = (~same(old[refs], new[refs])).any(axis=1).groupby(old["pitcher"]).transform("any").astype(bool)
+    for c in ("tj_stuff_plus", "xWhiff"):
+        changed = ~same(got[c], want[c])
+        assert changed.any() and not (changed & ~shape_moved & ~ref_moved).any(), c
+    assert same(got["rv_plateloc"], want["rv_plateloc"]).all()

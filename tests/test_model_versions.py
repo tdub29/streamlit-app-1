@@ -1,6 +1,8 @@
 """Bundled models load under the pinned scikit-learn without a version mismatch, and the models
 re-serialized from scikit-learn 1.5.1 pickles predict exactly what the 1.5.1 runtime predicted
-on the bundled TrackMan file (tests/fixtures/sklearn151_predictions.csv.gz)."""
+on the bundled TrackMan file (tests/fixtures/sklearn151_predictions.csv.gz). Those predictions
+were made on inputs built from the 2916c01 pitch shapes, so the inputs here use the same shapes
+(tests/fixtures/model_outputs.csv.gz)."""
 import warnings
 
 import joblib
@@ -31,8 +33,9 @@ def test_reserialized_models_match_sklearn_151_predictions():
     want = pd.read_csv(FIXTURE, float_precision="round_trip")
     df = golden.load_sample()
     assert want["PitchUID"].tolist() == df["Pitchuid"].tolist()
-    cls = golden.pitch_model.classify(df, golden.load(golden.pitch_model.CLASSIFIER_FILE))
-    f = golden.pitch_model.stuff_features(df, cls["Pitch_shape"])
+    shapes = pd.read_csv(golden.FIXTURE)
+    assert shapes["PitchUID"].tolist() == df["Pitchuid"].tolist()
+    f = golden.pitch_model.stuff_features(df, shapes["Pitch_shape"])
     ms = f[STUFF].notna().all(axis=1)
     x = golden.rv_inputs(df, f)
     mr = x.notna().all(axis=1)

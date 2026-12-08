@@ -283,7 +283,7 @@ def build_frame(path: str) -> pd.DataFrame:
         df[col] = cls[col].values
     df["Stuff_plus"] = pitch_model.stuff_plus(raw_df, df["Pitch_shape"], models["stuff"]).values
     df["xRV_100"] = 100 * pitch_model.stuff_runs(raw_df, df["Pitch_shape"], models["stuff"])[0].values
-    # Low-confidence pitches are also graded as their second most likely type.
+    # Low-confidence pitches are also graded as their runner-up type (second under the decision rule).
     alt = df["Pitch_shape_2"].where(df["Low_confidence"].astype(bool))
     df["Stuff_plus_2"] = pitch_model.stuff_plus(raw_df, df["Pitch_shape"], models["stuff"], alt).values
     df["xRV_100_2"] = 100 * pitch_model.stuff_runs(raw_df, df["Pitch_shape"], models["stuff"], alt)[0].values
@@ -1245,8 +1245,9 @@ def display_pitch_classification():
     flagged = d[d["Low_confidence"].fillna(False).astype(bool)]
     st.write(f"### Pitch classification for {selected_pitcher}")
     st.caption("Pitch types come from a spline multinomial logit trained on operator-tagged TrackMan "
-               "pitches, then split into shapes per pitcher. Pitches whose top class probability is "
-               "under 0.6 are flagged for a second look. "
+               "pitches: the shown class has the highest log-probability after a fixed per-class "
+               "offset, then classes are split into shapes per pitcher. Pitches whose shown class has "
+               "probability under 0.6 are flagged for a second look and also graded as the second type. "
                f"{STUFF_LABEL}: mean 100, SD 10 within each pitch type on 17,031 2025 pitches. "
                "xRV/100: the same model's expected run value per 100 pitches, batter view "
                "(lower favors the pitcher), on one scale for every pitch type.")
@@ -1266,8 +1267,8 @@ def display_pitch_classification():
                             "Pitchtype_2", "Pitch_confidence_2", "Stuff_plus_2", "xRV_100_2", "Taggedpitchtype",
                             "Relspeed", "Spinrate", "Inducedvertbreak", "Horzbreak"] if c in flagged.columns]
         st.dataframe(flagged[cols].sort_values("Pitch_confidence").round(2).rename(columns={
-            "Pitchtype": "Top type", "Pitch_confidence": "Top prob.", "Stuff_plus": "Stuff+ as top",
-            "xRV_100": "xRV/100 as top", "Pitchtype_2": "Second type", "Pitch_confidence_2": "Second prob.",
+            "Pitchtype": "Shown type", "Pitch_confidence": "Shown prob.", "Stuff_plus": "Stuff+ as shown",
+            "xRV_100": "xRV/100 as shown", "Pitchtype_2": "Second type", "Pitch_confidence_2": "Second prob.",
             "Stuff_plus_2": "Stuff+ as second", "xRV_100_2": "xRV/100 as second"}), width="stretch")
     sl = d[d["Pitchtype"].isin(["slider", "sweeper"])]
     if "Batterside" in sl.columns and "Pitcherthrows" in sl.columns:
