@@ -11,6 +11,7 @@ import pandas as pd
 from pandas.api.types import is_datetime64tz_dtype
 import matplotlib.pyplot as plt
 import seaborn as sns
+from matplotlib.colors import Normalize
 from matplotlib.patches import Rectangle, Polygon, Ellipse, Arc  # used in plotting functions
 from tqdm import tqdm
 import streamlit as st
@@ -34,6 +35,8 @@ RAW_BASE_URL = "https://raw.githubusercontent.com/tdub29/streamlit-app-1/refs/he
 
 TRACKMAN_URL = f"{RAW_BASE_URL}/usd_baseball_TM_master_file.csv"
 ARM_ANGLE_URL = f"{RAW_BASE_URL}/armangle_final_fall_usd.csv"
+
+WHIFF_MODEL_PATH = os.path.join(MODELS_DIR, "whiff_model_grouped_training.joblib")
 
 # Local copy first (works offline and in tests); PITCHER_APP_DATA overrides; URL last.
 LOCAL_TRACKMAN = os.path.join(DATA_DIR, "usd_baseball_TM_master_file.csv")
@@ -168,6 +171,8 @@ def load_models():
     return {
         "classifier": joblib.load(os.path.join(MODELS_DIR, pitch_model.CLASSIFIER_FILE)),
         "stuff": joblib.load(os.path.join(MODELS_DIR, pitch_model.STUFF_FILE)),
+        "whiff": joblib.load(WHIFF_MODEL_PATH),
+        "rv": joblib.load(os.path.join(MODELS_DIR, "rv_with_plateloc.joblib")),
     }
 
 
@@ -284,6 +289,14 @@ def build_frame(path: str) -> pd.DataFrame:
     alt = df["Pitch_shape_2"].where(df["Low_confidence"].astype(bool))
     df["Stuff_plus_2"] = pitch_model.stuff_plus(raw_df, ref, models["stuff"], alt).values
     df["xRV_100_2"] = 100 * pitch_model.stuff_runs(raw_df, ref, models["stuff"], alt)[0].values
+    try:
+        wf = pitch_model.stuff_features(raw_df, ref, df["Pitch_shape"])
+        feats = models["stuff"]["features"]
+        okw = wf[feats].notna().all(1)
+        df["xWhiff"] = np.nan
+        df.loc[okw, "xWhiff"] = models["whiff"].predict(wf.loc[okw, feats])
+    except Exception:  # xWhiff is optional; never block the page
+        df["xWhiff"] = np.nan
     # The operator's tag stays as data for comparison, cleaned to the app vocabulary.
     df["Taggedpitchtype"] = df["Taggedpitchtype"].apply(normalize_pitch) if "Taggedpitchtype" in df.columns else "undefined"
 
@@ -784,6 +797,181 @@ def create_confidence_ellipse():
     
     st.pyplot(fig)
 
+#############################################
+# Ideal Pitch Locations Page
+#############################################
+def plot_ideal_pitch_locations():
+    """
+    Simulate and display ideal pitch locations using the rv_with_plateloc.joblib model.
+    The model expects these features:
+      ["start_speed", "spin_rate", "extension", "az", "ax", "x0", "z0", "PX", "PZ"]
+
+    This function:
+      1. Renames raw columns to the model-ready names.
+      2. Maps plate location columns (PlateLocSide/PlateLocHeight) to PX/PZ.
+      3. Lets the user select one pitch type from filtered_data.
+      4. Builds a grid over (PX, PZ) using median values (from filtered_data for the selected pitch type)
+         for the other features.
+      5. Predicts outcomes on this grid using the model and displays a heatmap.
+    """
+    st.write("## Ideal Pitch Locations")
+
+    # Compute the average 'relside' per pitcher and assign pitcher_hand
+    filtered_data["pitcher_hand"] = np.where(filtered_data["Pitcherthrows"].eq("Left"), "L", "R")
+
+    
+    
+    # --- STEP 1: Map Raw Columns to Engineered Feature Names (if not already mapped) ---
+    if "start_speed" not in filtered_data.columns:
+        filtered_data.rename(columns={
+            "Relspeed":           "start_speed",
+            "Spinrate":           "spin_rate",
+            "Extension":          "extension",
+            "Relheight":          "z0",
+            "Relside":            "x0",
+            "Horzbreak":          "ax",
+            "Inducedvertbreak":   "az"
+        }, inplace=True)
+    
+    # Map plate location columns.
+    if "PX" not in filtered_data.columns and "Platelocside" in filtered_data.columns:
+        filtered_data["PX"] = filtered_data["Platelocside"]
+    if "PZ" not in filtered_data.columns and "Platelocheight" in filtered_data.columns:
+        filtered_data["PZ"] = filtered_data["Platelocheight"]
+    
+    # --- STEP 2: Check for Data Availability ---
+    if filtered_data.empty:
+        st.write("No data available for simulation.")
+        return
+
+    # Multiply x0, ax, and PX by -1 for rows where pitcher_hand is "L"
+    filtered_data.loc[filtered_data["pitcher_hand"] == "L", ["x0", "ax", "PX"]] *= -1
+
+    filtered_data["z0"] = filtered_data["z0"] * 12
+    # TrackMan RelSide (ft) is the negative of the TruMedia RelX (in) the model trained on
+    filtered_data["x0"] = -filtered_data["x0"] * 12
+
+    # --- STEP 3: Let the User Select a Single Pitch Type ---
+    available_pitch_types = filtered_data["Pitchtype"].dropna().unique().tolist()
+    if not available_pitch_types:
+        st.write("No pitchtype data available.")
+        return
+
+    selected_pitch_type = st.selectbox(
+        "Select Pitch Type to Simulate",
+        options=available_pitch_types
+    )
+
+    # --- STEP 4: Define Plate Location Grid Parameters ---
+    st.write("#### Adjust Plate Location Grid")
+    px_min  = -2
+    px_max  = 2
+    px_step = 0.05
+    pz_min  = 0.5
+    pz_max  = 4.5
+    pz_step = 0.05
+
+    # --- STEP 5: Load the Model ---
+    rv_model = load_models()["rv"]
+
+    # The model requires these features:
+    # Make sure required_features includes "same_side"
+    # Ensure required_features includes "same_side"
+    required_features = [
+        "start_speed", "spin_rate", "extension",
+        "az", "ax", "x0", "z0", "PX", "PZ", "same_side"
+    ]
+    
+    def simulate_pitch_grid(pitch_type):
+        """
+        For the given pitch type, compute median values (from filtered_data)
+        for all features (except PX, PZ, and same_side), build a grid over PX and PZ,
+        then split the grid into two versions (same_side=1 and same_side=0) and predict.
+        """
+        sub = filtered_data[filtered_data["Pitchtype"] == pitch_type]
+        if sub.empty:
+            return pd.DataFrame(), pd.DataFrame()
+        # Exclude "same_side" for computing medians
+        features_for_medians = [f for f in required_features if f != "same_side"]
+        medians = sub[features_for_medians].median(numeric_only=True).to_dict()
+    
+        # Create grid arrays for PX and PZ.
+        px_values = np.arange(px_min, px_max + px_step, px_step)
+        pz_values = np.arange(pz_min, pz_max + pz_step, pz_step)
+        grid_rows = []
+        for px in px_values:
+            for pz in pz_values:
+                row = medians.copy()
+                row["PX"] = px
+                row["PZ"] = pz
+                row["Pitchtype"] = pitch_type  # for reference
+                grid_rows.append(row)
+        grid_df = pd.DataFrame(grid_rows)
+    
+        # Split into same-side and opposite-side versions
+        df_same = grid_df.copy()
+        df_opposite = grid_df.copy()
+        df_same["same_side"] = 1
+        df_opposite["same_side"] = 0
+    
+        # Predict on both versions
+        df_same["run_value"] = rv_model.predict(df_same[required_features])
+        df_opposite["run_value"] = rv_model.predict(df_opposite[required_features])
+        return df_same, df_opposite
+    
+    # --- Calling Code ---
+    df_same, df_opposite = simulate_pitch_grid(selected_pitch_type)
+    if df_same.empty or df_opposite.empty:
+        st.write("No data available for the selected pitch type.")
+        return
+    
+    # Assign pitcher_hand from filtered_data to each simulation grid
+    pitcher_hand_value = filtered_data["pitcher_hand"].iloc[0]
+    df_same["pitcher_hand"] = pitcher_hand_value
+    df_opposite["pitcher_hand"] = pitcher_hand_value
+    
+ 
+    # Flip PX for left-handed pitchers in both grids
+    df_same.loc[df_same["pitcher_hand"] == "L", "PX"] *= -1
+    df_opposite.loc[df_opposite["pitcher_hand"] == "L", "PX"] *= -1
+
+    
+    # Retrieve pitcher's hand and compute its opposite.
+    pitcher_hand = filtered_data["pitcher_hand"].iloc[0]
+    opposite_hand = "R" if pitcher_hand == "L" else "L"
+    
+        # Set the continuous color range from -0.1 to 0.1.
+    norm = Normalize(vmin=-0.1, vmax=0.1)
+    
+    # Plot both heatmaps side by side using scatterplots.
+    fig, axes = plt.subplots(1, 2, figsize=(16, 8))
+    
+    # Plot same-side data
+    sns.scatterplot(data=df_same, x="PX", y="PZ", hue="run_value",
+                    palette="RdBu_r", ax=axes[0], hue_norm=norm)
+    axes[0].invert_yaxis()  # so higher PZ values are at the top
+    axes[0].set_title(f"Vs. {pitcher_hand}HH")
+    
+    # Plot opposite-side data
+    sns.scatterplot(data=df_opposite, x="PX", y="PZ", hue="run_value",
+                    palette="RdBu_r", ax=axes[1], hue_norm=norm)
+    axes[1].invert_yaxis()
+    axes[1].set_title(f"Vs. {opposite_hand}HH")
+    
+    # Add the strike zone rectangle and home plate polygon.
+    plate_vertices = [(-0.83, 0.1), (0.83, 0.1), (0.65, 0.25), (0, 0.5), (-0.65, 0.25)]
+    for ax in axes:
+        ax.add_patch(Rectangle((-0.83, 1.5), 1.66, 2.1, edgecolor='black', facecolor='none'))
+        plate = Polygon(plate_vertices, closed=True, linewidth=1, edgecolor='k', facecolor='none')
+        ax.add_patch(plate)
+        ax.set_xlim(-2.5, 2.5)
+        ax.set_ylim(0, 5)
+    
+    plt.tight_layout()
+    st.pyplot(fig)
+
+
+
 # ------------------------------------------------------------------
 # 1) FUNCTION TO CALCULATE PITCH METRICS (Grouped by Pitcher,Pitchtype)
 # ------------------------------------------------------------------
@@ -869,6 +1057,17 @@ def calculate_pitch_metrics(pitcher_data):
     total_out_zone_pitches = pitcher_data[~pitcher_data['Inzone']].groupby(['Pitcherabbrevname', 'Pitchtype']).size()
     chase_percentage = (out_zone_swings / total_out_zone_pitches * 100).rename('Chase %').round(1).reindex(index_template, fill_value=0)
     # -------------------
+    # xWHIFF %
+    # -------------------
+    if 'xWhiff' in pitcher_data.columns:
+        # Multiply by 100 to get a percentage
+        xwhiff_percentages = (
+            grouped['xWhiff'].mean() * 100
+        ).rename('xWhiff %').round(1).reindex(index_template)
+    else:
+        xwhiff_percentages = pd.Series(np.nan, index=index_template, name='xWhiff %')
+
+    # -------------------
     # MAX VELO
     # -------------------
     max_velocity = grouped['Relspeed'].max().rename('Max velo').round(1).reindex(index_template)
@@ -896,6 +1095,7 @@ def calculate_pitch_metrics(pitcher_data):
         .join(max_velocity)
         .join(pitch_type_averages)
         .join(strike_percentages)
+        .join(xwhiff_percentages)
         .join(whiff_percentages)
         .join(in_zone_percentage)
         .join(comploc_percentage)
@@ -921,6 +1121,7 @@ def calculate_pitch_metrics(pitcher_data):
         'VAA',
         'HAA',
         'Strike %',
+        'xWhiff%',
         'Whiff %',
         'InZone %',
         'CompLoc%',
@@ -1153,6 +1354,7 @@ pages = {
     "Release Angles - Command Analysis": create_confidence_ellipse,
     "Stuff+ Over Time": plot_rolling_stuff_plus,  # ← ADD THIS
     "Tilt Plots": create_polar_plots,
+    "Ideal Pitch Locations": plot_ideal_pitch_locations,
     "Raw Data": display_raw_data,
     "Data Diagnostics": display_diagnostics,
 }
