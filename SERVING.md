@@ -17,11 +17,12 @@ scored. Fit and scoring code: `baseball/src/portal/app_model_improve.py` (`fit_c
 | Environment variable | Default | Effect when `1` |
 |---|---|---|
 | `PITCHER_APP_CANDIDATE_MODELS` | off | The xWhiff% column uses b2; the location surface uses b. |
+| `PITCHER_APP_RV_LOCATION_COPY` | off | The location page is retitled and captioned (see below). Independent of the model switch. |
 
-Any value other than `1` (including unset) is off. Off, the app renders the same output as
+Any value other than `1` (including unset) is off. With both off the app renders the same output as
 review-fixes `f6b2fc5` on every page (`test_switch_off_renders_same_as_review_fixes`).
 `candidate_models.py` holds the loaders and feature code; `streamlit_app.py` calls it only behind
-the switch. On Streamlit Community Cloud a root-level secret of the same name is exposed as an
+the switches. On Streamlit Community Cloud a root-level secret of the same name is exposed as an
 environment variable.
 
 ## Bundles
@@ -123,6 +124,18 @@ grade. The app serves them exactly as scored:
 - Location surface: when the selected type's physics medians are not all finite the page shows "No
   data available for the selected pitch type."
 
+## Copy switch
+
+With `PITCHER_APP_RV_LOCATION_COPY=1` the page "Ideal Pitch Locations" is listed and titled
+"Predicted run value by location" with this caption (review 4 finding R4-LIVE-CAUSAL; proposed,
+awaiting Trevor's yes):
+
+> Predicted run value (batter view: lower is better for the pitcher) at each plate location for this
+> pitch's typical shape. This is a model association, not validated, and it does not show that aiming
+> at a spot changes results.
+
+The page, its controls and its surface are otherwise unchanged; the copy applies with either model.
+
 ## Checks
 
 `tests/test_candidate_serving.py`, in the pinned venv with `PORTAL_ROOT` set to the portal checkout:
@@ -132,10 +145,12 @@ grade. The app serves them exactly as scored:
   reproduces the scored prediction; tolerance 1e-9 (observed maximum difference 0).
 - A fixed sample of 2,000 held-out TruMedia rows per candidate, built by the scorer's own TruMedia
   loader, reproduces the scored prediction through the app bundle and `candidate_models.predict`.
-- With the switch off every page renders the same elements as review-fixes `f6b2fc5` (serialized
+- With both switches off every page renders the same elements as review-fixes `f6b2fc5` (serialized
   protos; only the random pandas Styler id of a styled table is blanked).
 - With the model switch on every page still renders, the xWhiff% column changes and the location
   surface changes.
+- With the copy switch alone the location page is renamed and captioned in the same list position,
+  its controls and surface are unchanged, and every other page renders as with both switches off.
 
 The held-out frame is the union of both TrackMan master files to 2025-11-20; the app loads one file
 with no date cut. Frame-dependent inputs (classifier shapes, fastball references) are computed over

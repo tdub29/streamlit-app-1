@@ -1,6 +1,7 @@
-"""Candidate serving (SERVING.md). The bundles are the scored bytes, the switch defaults off, the
-app-side path reproduces the scored held-out candidate predictions, and with the switch off
-every page renders the same elements as review-fixes (f6b2fc5).
+"""Candidate serving (SERVING.md). The bundles are the scored bytes, both switches default off,
+the app-side path reproduces the scored held-out candidate predictions, with both switches off
+every page renders the same elements as review-fixes (f6b2fc5), and the copy switch retitles the
+location page only.
 
 The held-out parity tests need the portal checkout (PORTAL_ROOT) with validation/app_model_improve
 from portal commit 00a06aa; they skip without it."""
@@ -47,13 +48,14 @@ def _heldout(part: str, source: str) -> pd.DataFrame:
 
 
 # ── contract ──────────────────────────────────────────────────────────────────
-def test_switch_defaults_off(monkeypatch):
-    monkeypatch.delenv(cm.MODEL_SWITCH, raising=False)
-    assert not cm.enabled()
-    monkeypatch.setenv(cm.MODEL_SWITCH, "0")
-    assert not cm.enabled()
-    monkeypatch.setenv(cm.MODEL_SWITCH, "1")
-    assert cm.enabled()
+def test_switches_default_off(monkeypatch):
+    for switch in (cm.MODEL_SWITCH, cm.COPY_SWITCH):
+        monkeypatch.delenv(switch, raising=False)
+        assert not cm.enabled(switch)
+        monkeypatch.setenv(switch, "0")
+        assert not cm.enabled(switch)
+        monkeypatch.setenv(switch, "1")
+        assert cm.enabled(switch)
 
 
 @pytest.mark.parametrize("part", sorted(cm.BUNDLES))
@@ -157,7 +159,7 @@ def test_trumedia_heldout_sample_reproduced_by_served_bundle(improve, trumedia, 
 
 # ── switch off: same rendered output as review-fixes; switch on: every page renders ─────
 def _render(app_dir: Path, data: Path, out: Path, **switches) -> dict:
-    env = {k: v for k, v in os.environ.items() if k != cm.MODEL_SWITCH}
+    env = {k: v for k, v in os.environ.items() if k not in (cm.MODEL_SWITCH, cm.COPY_SWITCH)}
     env.update(switches)
     subprocess.run([sys.executable, "-B", str(APP / "tests" / "apptest_dump.py"), str(app_dir), str(data), str(out)],
                    env=env, check=True, cwd=out.parent, capture_output=True)
@@ -216,8 +218,13 @@ def _xwhiff_column(rendered: dict) -> pd.Series:
     return table["xWhiff%"]
 
 
-def test_switch_on_serves_candidates_on_every_page(sample_csv, tmp_path):
-    off = _render(APP, sample_csv, tmp_path / "off.pkl")
+@pytest.fixture(scope="module")
+def rendered_off(sample_csv, tmp_path_factory):
+    return _render(APP, sample_csv, tmp_path_factory.mktemp("off") / "off.pkl")
+
+
+def test_switch_on_serves_candidates_on_every_page(sample_csv, rendered_off, tmp_path):
+    off = rendered_off
     on = _render(APP, sample_csv, tmp_path / "on.pkl", **{cm.MODEL_SWITCH: "1"})
     assert list(on) == list(off)  # every page kept
     for page in on:
@@ -226,3 +233,20 @@ def test_switch_on_serves_candidates_on_every_page(sample_csv, tmp_path):
     a, b = _xwhiff_column(off), _xwhiff_column(on)
     assert b.notna().any() and not np.allclose(a.to_numpy(float), b.to_numpy(float), equal_nan=True)
     assert on["Ideal Pitch Locations"]["elements"] != off["Ideal Pitch Locations"]["elements"]
+
+
+def test_copy_switch_retitles_the_location_page_only(sample_csv, rendered_off, tmp_path):
+    off = rendered_off
+    copy = _render(APP, sample_csv, tmp_path / "copy.pkl", **{cm.COPY_SWITCH: "1"})
+    old = "Ideal Pitch Locations"
+    assert list(copy) == [cm.LOCATION_TITLE if page == old else page for page in off]
+    page = copy[cm.LOCATION_TITLE]
+    assert not page["exceptions"] and cm.LOCATION_TITLE in page["titles"] and old not in page["titles"]
+    text = b"".join(data for _, data in page["elements"])
+    assert cm.LOCATION_CAPTION.encode() in text and f"## {cm.LOCATION_TITLE}".encode() in text
+    copy_words = (old.encode(), cm.LOCATION_TITLE.encode(), cm.LOCATION_CAPTION.encode())
+    rest = lambda els: [e for e in _normalized(els) if not any(w in e[1] for w in copy_words)]  # noqa: E731
+    assert rest(page["elements"]) == rest(off[old]["elements"]) and len(rest(off[old]["elements"])) >= 3
+    for other in off:
+        if other != old:
+            assert _normalized(copy[other]["elements"]) == _normalized(off[other]["elements"]), other

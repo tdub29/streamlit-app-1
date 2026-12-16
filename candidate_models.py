@@ -2,10 +2,11 @@
 
 Development candidates only (not validated for release): xWhiff b2 and plate-location b, fit
 and scored by baseball/src/portal/app_model_improve.py (portal commit 00a06aa). SERVING.md is
-the serving contract. The switch defaults off; off, the app runs the shipped models and this
-module's models are never loaded.
+the serving contract. Both switches default off; off, the app runs the shipped models and the
+shipped page copy, and this module's models are never loaded.
 
     PITCHER_APP_CANDIDATE_MODELS=1   xWhiff% uses b2 and the location surface uses b
+    PITCHER_APP_RV_LOCATION_COPY=1   location page retitled with the model-association caption
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ import pandas as pd
 
 MODELS = Path(__file__).resolve().parent / "models"
 MODEL_SWITCH = "PITCHER_APP_CANDIDATE_MODELS"
+COPY_SWITCH = "PITCHER_APP_RV_LOCATION_COPY"
 
 # part: (file, sha256, spec), byte-identical to validation/app_model_improve/<part>/candidate.joblib
 BUNDLES = {
@@ -32,6 +34,14 @@ FEATURES = {
     "whiff": PHYSICS + ["speed_diff", "az_diff", "ax_diff", "is_fastball", "balls", "strikes", "same_side"],
     "rv": PHYSICS + ["PX", "PZ", "same_side", "balls", "strikes"],
 }
+
+LOCATION_TITLE = "Predicted run value by location"
+LOCATION_CAPTION = (
+    "Predicted run value (batter view: lower is better for the pitcher) at each plate location for "
+    "this pitch's typical shape. This is a model association, not validated, and it does not show "
+    "that aiming at a spot changes results."
+)
+
 
 def enabled(switch: str = MODEL_SWITCH) -> bool:
     return os.environ.get(switch, "").strip() == "1"

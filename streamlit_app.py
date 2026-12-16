@@ -46,7 +46,7 @@ LOCAL_ARM_ANGLE = os.path.join(DATA_DIR, "armangle_final_fall_usd.csv")
 
 import pitch_model  # noqa: E402  (pitch classifier + Stuff+ scoring)
 import monitoring  # noqa: E402  (loaded file vs training data)
-import candidate_models  # noqa: E402  (proposed xWhiff b2 and location b; SERVING.md, default off)
+import candidate_models  # noqa: E402  (proposed xWhiff b2, location b and copy; SERVING.md, default off)
 from pitch_model import MIN_STUFF_N, STUFF_LABEL, STUFF_TITLE  # noqa: E402
 
 
@@ -819,7 +819,11 @@ def plot_ideal_pitch_locations():
          for the other features.
       5. Predicts outcomes on this grid using the model and displays a heatmap.
     """
-    st.write("## Ideal Pitch Locations")
+    if candidate_models.enabled(candidate_models.COPY_SWITCH):  # proposed copy; SERVING.md
+        st.write(f"## {candidate_models.LOCATION_TITLE}")
+        st.caption(candidate_models.LOCATION_CAPTION)
+    else:
+        st.write("## Ideal Pitch Locations")
 
     # Compute the average 'relside' per pitcher and assign pitcher_hand
     filtered_data["pitcher_hand"] = np.where(filtered_data["Pitcherthrows"].eq("Left"), "L", "R")
@@ -1377,7 +1381,8 @@ pages = {
     "Release Angles - Command Analysis": create_confidence_ellipse,
     "Stuff+ Over Time": plot_rolling_stuff_plus,  # ← ADD THIS
     "Tilt Plots": create_polar_plots,
-    "Ideal Pitch Locations": plot_ideal_pitch_locations,
+    (candidate_models.LOCATION_TITLE if candidate_models.enabled(candidate_models.COPY_SWITCH)
+     else "Ideal Pitch Locations"): plot_ideal_pitch_locations,
     "Raw Data": display_raw_data,
     "Data Diagnostics": display_diagnostics,
 }
