@@ -1,0 +1,122 @@
+"""Proposed replacement models for xWhiff and the plate-location run-value surface.
+
+Development candidates only (not validated for release): xWhiff b2 and plate-location b, fit
+and scored by baseball/src/portal/app_model_improve.py (portal commit 00a06aa). SERVING.md is
+the serving contract. The switch defaults off; off, the app runs the shipped models and this
+module's models are never loaded.
+
+    PITCHER_APP_CANDIDATE_MODELS=1   xWhiff% uses b2 and the location surface uses b
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pandas as pd
+
+MODELS = Path(__file__).resolve().parent / "models"
+MODEL_SWITCH = "PITCHER_APP_CANDIDATE_MODELS"
+
+# part: (file, sha256, spec), byte-identical to validation/app_model_improve/<part>/candidate.joblib
+BUNDLES = {
+    "whiff": ("candidate_xwhiff_b2.joblib",
+              "2363341faa7ab406836b60f9c6d78049a109262d50f0c7a5e7d69bf48f35777e", "b2"),
+    "rv": ("candidate_rv_location_b.joblib",
+           "04c11b3b3286704fafcfbf304f3fdc4ec07749e5a9043e73d8c999306cd0e802", "b"),
+}
+PHYSICS = ["start_speed", "spin_rate", "extension", "az", "ax", "x0", "z0"]
+FEATURES = {
+    "whiff": PHYSICS + ["speed_diff", "az_diff", "ax_diff", "is_fastball", "balls", "strikes", "same_side"],
+    "rv": PHYSICS + ["PX", "PZ", "same_side", "balls", "strikes"],
+}
+
+def enabled(switch: str = MODEL_SWITCH) -> bool:
+    return os.environ.get(switch, "").strip() == "1"
+
+
+def load(part: str) -> dict:
+    """The candidate bundle, refused unless its bytes and feature list match the contract."""
+    name, digest, spec = BUNDLES[part]
+    path = MODELS / name
+    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"{name} does not match its pinned sha256.")
+    bundle = joblib.load(path)
+    if bundle.get("part") != part or bundle.get("spec") != spec or [str(f) for f in bundle["features"]] != FEATURES[part]:
+        raise ValueError(f"{name} is not the {part} {spec} bundle in SERVING.md.")
+    return bundle
+
+
+def platoon(batter: pd.Series, pitcher: pd.Series) -> pd.Series:
+    """1.0 when batter and pitcher hands match, 0.0 when they differ, NaN when either is not L/R
+    (first letter, so "R" and "Right" agree). Copy of portal app_model_improve.platoon."""
+    batter = batter.astype("string").str.strip().str[0].str.upper()
+    pitcher = pitcher.astype("string").str.strip().str[0].str.upper()
+    valid = batter.isin(("L", "R")) & pitcher.isin(("L", "R"))
+    return pd.Series(np.where(valid, batter.eq(pitcher).fillna(False).astype(float), np.nan), index=batter.index)
+
+
+def _context(df: pd.DataFrame) -> pd.DataFrame:
+    get = lambda c: pd.to_numeric(df[c], errors="coerce") if c in df.columns else pd.Series(np.nan, index=df.index)  # noqa: E731
+    side = (platoon(df["Batterside"], df["Pitcherthrows"]) if {"Batterside", "Pitcherthrows"} <= set(df.columns)
+            else pd.Series(np.nan, index=df.index))
+    return pd.DataFrame({"balls": get("Balls").to_numpy(float), "strikes": get("Strikes").to_numpy(float),
+                         "same_side": side.to_numpy(float)}, index=df.index)
+
+
+def whiff_inputs(df: pd.DataFrame, f: pd.DataFrame) -> pd.DataFrame:
+    """b2 inputs: the 11 Stuff+ inputs from pitch_model.stuff_features (f) plus count and platoon."""
+    return f[FEATURES["whiff"][:11]].astype(float).join(_context(df))[FEATURES["whiff"]]
+
+
+def rv_inputs(df: pd.DataFrame, f: pd.DataFrame) -> pd.DataFrame:
+    """b inputs: seven physics inputs from stuff_features (f), plate location mirrored for LHP
+    (as golden.rv_inputs), platoon and count."""
+    lhp = df["Pitcherthrows"].eq("Left").to_numpy()
+    x = f[PHYSICS].astype(float).copy()
+    x["PX"] = np.where(lhp, -1, 1) * pd.to_numeric(df["Platelocside"], errors="coerce").to_numpy(float)
+    x["PZ"] = pd.to_numeric(df["Platelocheight"], errors="coerce").to_numpy(float)
+    return x.join(_context(df))[FEATURES["rv"]]
+
+
+def predict(bundle: dict, x: pd.DataFrame) -> pd.Series:
+    """Per-row prediction (b2: whiff probability given a swing; b: run value per pitch, batter
+    view). NaN where any input is missing or the count is not a real count, never imputed."""
+    feats = FEATURES[bundle["part"]]
+    v = x[feats].astype(float)
+    ok = np.isfinite(v.to_numpy()).all(axis=1) & v["balls"].isin(range(4)) & v["strikes"].isin(range(3))
+    out = pd.Series(np.nan, index=x.index, dtype=float)
+    if ok.any():
+        est = bundle["estimator"]
+        rows = v.loc[ok]
+        out.loc[ok] = est.predict_proba(rows)[:, 1] if bundle["part"] == "whiff" else est.predict(rows)
+    return out
+
+
+def xwhiff(df: pd.DataFrame, ref_shape: pd.Series, shape: pd.Series, bundle: dict) -> pd.Series:
+    """The b2 xWhiff per pitch for raw TrackMan rows (the app's capitalized headers)."""
+    import pitch_model
+    return predict(bundle, whiff_inputs(df, pitch_model.stuff_features(df, ref_shape, shape)))
+
+
+def location_surface(bundle: dict, physics: dict, counts: pd.Series, px: np.ndarray, pz: np.ndarray,
+                     same_side: int) -> pd.DataFrame:
+    """b over a PX x PZ grid at fixed physics, averaged over a count mix (index (balls, strikes),
+    weights summing to 1)."""
+    grid = pd.DataFrame([(a, b) for a in px for b in pz], columns=["PX", "PZ"])
+    value = np.zeros(len(grid))
+    for (balls, strikes), w in counts.items():
+        x = grid.assign(**physics, same_side=float(same_side), balls=float(balls), strikes=float(strikes))
+        value += w * predict(bundle, x).to_numpy()
+    return grid.assign(run_value=value)
+
+
+def count_mix(df: pd.DataFrame) -> pd.Series:
+    """Share of each real count among the rows (Balls 0-3, Strikes 0-2); 0-0 alone if none."""
+    c = _context(df)
+    c = c[c["balls"].isin(range(4)) & c["strikes"].isin(range(3))]
+    if c.empty:
+        return pd.Series([1.0], index=pd.MultiIndex.from_tuples([(0.0, 0.0)]))
+    return c.groupby(["balls", "strikes"]).size() / len(c)

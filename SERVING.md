@@ -1,0 +1,148 @@
+# Serving contract: proposed xWhiff b2 and plate-location b
+
+Both models are **proposed replacements, not validated for release**. The live app keeps the shipped
+xWhiff (`whiff_model_grouped_training.joblib`) and the shipped location model
+(`rv_with_plateloc.joblib`); by the owner decision of 2026-12-14 no live page, column or model output
+is removed, hidden or disabled. A candidate reaches the live app only after an independent review,
+the confirmation window named in its pre-fit record, and Trevor's explicit yes.
+
+This file states how the app serves each candidate so that it reproduces the predictions that were
+scored. Fit and scoring code: `baseball/src/portal/app_model_improve.py` (`fit_candidate`,
+`trackman_predictors`, `aligned_rows`). Records:
+`.agents/model-records/baseball/xwhiff/2026-12-14-improvement-prefit.md` and
+`.agents/model-records/baseball/plate-location-rv/2026-12-14-improvement-prefit.md`.
+
+## Switches
+
+| Environment variable | Default | Effect when `1` |
+|---|---|---|
+| `PITCHER_APP_CANDIDATE_MODELS` | off | The xWhiff% column uses b2; the location surface uses b. |
+
+Any value other than `1` (including unset) is off. Off, the app renders the same output as
+review-fixes `f6b2fc5` on every page (`test_switch_off_renders_same_as_review_fixes`).
+`candidate_models.py` holds the loaders and feature code; `streamlit_app.py` calls it only behind
+the switch. On Streamlit Community Cloud a root-level secret of the same name is exposed as an
+environment variable.
+
+## Bundles
+
+| | xWhiff b2 | plate-location b |
+|---|---|---|
+| App path | `models/candidate_xwhiff_b2.joblib` | `models/candidate_rv_location_b.joblib` |
+| sha256 | `2363341faa7ab406836b60f9c6d78049a109262d50f0c7a5e7d69bf48f35777e` | `04c11b3b3286704fafcfbf304f3fdc4ec07749e5a9043e73d8c999306cd0e802` |
+| Origin (portal `00a06aa`) | `validation/app_model_improve/whiff/candidate.joblib` | `validation/app_model_improve/rv/candidate.joblib` |
+| Contents | dict: `part`, `spec`, `estimator`, `features`, `status: development` | same |
+| Estimator | LightGBM 4.6.0 `LGBMClassifier` (binary) | LightGBM 4.6.0 `LGBMRegressor` |
+| Prediction | `estimator.predict_proba(X)[:, 1]` | `estimator.predict(X)` |
+
+The app copies are byte-identical to the scored files (same sha256 as each run's `MANIFEST.sha256`).
+`candidate_models.load` refuses a file whose sha256, `part`, `spec` or feature list differs; with the
+model switch on, a refused bundle stops the app at load instead of serving a different model.
+Runtime pins match the scoring venv: lightgbm 4.6.0, scikit-learn 1.8.0, pandas 3.0.2, numpy 2.4.4,
+joblib 1.5.3.
+
+Development evidence (held-out 2025 TruMedia, `scores.json`, `trumedia_all`): b2 lowers log loss per
+swing by 0.0221 [0.0167, 0.0279] against the shipped xWhiff, calibration slope 1.12 [0.99, 1.26]. b
+has R2 0.0273 [0.0228, 0.0319] against the shipped model's 0.0028 [-0.0018, 0.0070], calibration
+slope 1.12 [1.05, 1.19] (the interval excludes 1: predictions are slightly too compressed).
+
+## Inputs
+
+All inputs are built from the loaded TrackMan file with the app's capitalized headers, in the column
+order below (the estimator was fit on named columns in this order). Physics inputs come from
+`pitch_model.stuff_features`, the same function the scorer called for its TrackMan rows.
+
+| Input | b2 | b | App-side source and construction | Units, sign |
+|---|---|---|---|---|
+| `start_speed` | 1 | 1 | `Relspeed` | mph |
+| `spin_rate` | 2 | 2 | `Spinrate` | rpm |
+| `extension` | 3 | 3 | `Extension` | ft |
+| `az` | 4 | 4 | `Inducedvertbreak` | in |
+| `ax` | 5 | 5 | `Horzbreak`, negated for LHP | in, pitcher-handedness mirrored |
+| `x0` | 6 | 6 | `-Relside * 12`, then negated for LHP | in, TruMedia RelX convention, mirrored |
+| `z0` | 7 | 7 | `Relheight * 12` from the raw release height (`relheight_uncleaned`, before the team smoothing) | in |
+| `speed_diff` | 8 | | `start_speed` minus the pitcher's fastball reference mean speed | mph |
+| `az_diff` | 9 | | `az` minus the reference mean `az` | in |
+| `ax_diff` | 10 | | `ax` minus the reference mean `ax` (after mirroring) | in |
+| `is_fastball` | 11 | | 1.0 when the shown shape (`Pitch_shape`) is four-seam or sinker, else 0.0 | 0/1 |
+| `PX` | | 8 | `Platelocside`, negated for LHP (as `tests/golden.py` `rv_inputs`) | ft, pitcher-handedness mirrored |
+| `PZ` | | 9 | `Platelocheight` | ft |
+| `balls` | 12 | 11 | `Balls`; must be 0 to 3 | count |
+| `strikes` | 13 | 12 | `Strikes`; must be 0 to 2 | count |
+| `same_side` | 14 | 10 | 1.0 when the first letters of `Batterside` and `Pitcherthrows` match, 0.0 when they differ, missing unless both are L or R | 0/1 |
+
+Fastball reference: per pitcher (`Pitcherid`, else `Pitcher`), the most-used of the four-seam and
+sinker shapes in `Pitch_shape_ref` (the highest-probability class, no decision offsets), ties to the
+faster; means of `start_speed`, `az`, `ax` over that shape. It is computed over the whole frame
+passed in, which in the app is the whole loaded file (`build_frame` scores before any date or
+pitcher filter), as for the shipped xWhiff and Stuff+.
+
+Handedness convention: every lateral input is mirrored so that a left-hander's pitch reads as a
+right-hander's (`ax`, `x0`, `PX`). This matches the training loader, which mirrors TruMedia `HorzBrk`,
+`RelX` and `PX` for LHP and then serves `PX` as minus the mirrored TruMedia `PX`. `same_side` is
+platoon, not pitcher hand. `same_side` differs from `golden.rv_inputs` only on rows whose batter hand
+is not L or R: the shipped model scores those as opposite-side (0), the candidates leave them
+missing, and the scorer dropped them.
+
+## Context policy (count and platoon)
+
+b2 and b condition on the observed count and platoon of each pitch, so neither is a pure pitch-shape
+grade. The app serves them exactly as scored:
+
+- **xWhiff% (b2).** Each pitch is scored at its own count and platoon. The column is 100 times the
+  mean of the per-pitch probabilities over the pitcher's scored pitches of that type, the same
+  aggregation as the shipped xWhiff. The value is a whiff probability given a swing, averaged over
+  all pitches (not only swings), so it moves with the count and platoon mix the pitcher faced. A
+  standardized count and platoon mix is a different column and an open choice for the reviewer and
+  Trevor.
+- **Location surface (b).** For the selected pitch type: the medians of the seven physics inputs over
+  that type's pitches in the current selection; a grid of `PX` from -2 to 2 ft and `PZ` from 0.5 to
+  4.5 ft in 0.05 ft steps; `same_side` 1 for the left panel and 0 for the right; at each point the
+  prediction averaged over the count mix, weights equal to each real count's share of that type's
+  pitches in the selection (0-0 alone when no pitch has a real count). Display is unchanged: `PX`
+  flipped back for LHP, colour scale -0.1 to 0.1 runs per pitch. The per-pitch predictions are the
+  scored model; the median-shape grid and the count weighting are display choices, not scored.
+
+## Outputs and scale
+
+- b2: probability of a whiff given a swing, 0 to 1, raw LightGBM output (no recalibration).
+- b: run value per pitch, delta run expectancy from the batter's view (lower is better for the
+  pitcher), the target scale of `data/raw/run_values.csv`, raw LightGBM output.
+
+## Fallbacks
+
+- A pitch with any input missing or non-finite, or a count outside 0-3 balls and 0-2 strikes, gets no
+  candidate prediction (NaN). Nothing is imputed and the shipped model is never mixed into a candidate
+  column. NaN pitches drop out of the xWhiff% mean; a pitch type with none shows a blank cell.
+- A missing `Balls`, `Strikes`, `Batterside`, `Pitcherthrows`, `Platelocside` or `Platelocheight`
+  column makes the dependent input missing for every row, so the candidate output is NaN.
+- A pitch the classifier leaves unclassified is graded with `is_fastball` 0, as in the scored run and
+  for the shipped xWhiff.
+- Any error inside the xWhiff block leaves the whole column NaN (the app's existing rule: xWhiff never
+  blocks a page).
+- Location surface: when the selected type's physics medians are not all finite the page shows "No
+  data available for the selected pitch type."
+
+## Checks
+
+`tests/test_candidate_serving.py`, in the pinned venv with `PORTAL_ROOT` set to the portal checkout:
+
+- Every held-out TrackMan row of both candidates (2,657 b2 swings, 6,249 b pitches), rebuilt from the
+  raw TrackMan files through the app's own classifier, `stuff_features` and `candidate_models`,
+  reproduces the scored prediction; tolerance 1e-9 (observed maximum difference 0).
+- A fixed sample of 2,000 held-out TruMedia rows per candidate, built by the scorer's own TruMedia
+  loader, reproduces the scored prediction through the app bundle and `candidate_models.predict`.
+- With the switch off every page renders the same elements as review-fixes `f6b2fc5` (serialized
+  protos; only the random pandas Styler id of a styled table is blanked).
+- With the model switch on every page still renders, the xWhiff% column changes and the location
+  surface changes.
+
+The held-out frame is the union of both TrackMan master files to 2025-11-20; the app loads one file
+with no date cut. Frame-dependent inputs (classifier shapes, fastball references) are computed over
+the loaded file in the app, as they are for the shipped models; parity is proven on the scorer's
+frame. Measured on the app's own file (pitcher-app master only), which holds 1,046 of the 2,657 b2
+rows and 2,499 of the 6,249 b rows: b matches on all 2,499 (it has no frame-dependent input); b2
+matches exactly on 921 and differs on 125 (largest difference 0.103, 99th percentile 0.041), from
+the fastball reference and per-pitcher shape split over a different set of pitches.
+The Data Diagnostics page monitors the shipped models' inputs only; it does not cover count,
+platoon or plate location.

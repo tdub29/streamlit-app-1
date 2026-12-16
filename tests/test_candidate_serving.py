@@ -1,0 +1,228 @@
+"""Candidate serving (SERVING.md). The bundles are the scored bytes, the switch defaults off, the
+app-side path reproduces the scored held-out candidate predictions, and with the switch off
+every page renders the same elements as review-fixes (f6b2fc5).
+
+The held-out parity tests need the portal checkout (PORTAL_ROOT) with validation/app_model_improve
+from portal commit 00a06aa; they skip without it."""
+import hashlib
+import io
+import json
+import os
+import pickle
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pandas as pd
+import pytest
+
+APP = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP))
+import candidate_models as cm  # noqa: E402
+import pitch_model  # noqa: E402
+
+PORTAL = Path(os.environ.get("PORTAL_ROOT", APP.parent))
+IMPROVE = PORTAL / "validation" / "app_model_improve"
+REVIEW_FIXES = "f6b2fc5"
+SCORED = {"whiff": "b2", "rv": "b"}  # held-out prediction column of each served candidate
+TOL = 1e-9
+SEED = 20261215
+RAW = APP / "data" / "raw" / "usd_baseball_TM_master_file.csv"
+needs_portal = pytest.mark.skipif(
+    not (PORTAL / "src" / "portal" / "app_model_improve.py").exists() or not IMPROVE.exists(),
+    reason="portal checkout with validation/app_model_improve not present (set PORTAL_ROOT)")
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _heldout(part: str, source: str) -> pd.DataFrame:
+    h = pd.read_csv(IMPROVE / part / "predictions_heldout.csv.gz", float_precision="round_trip", low_memory=False)
+    return h[h["source"].eq(source)].reset_index(drop=True)
+
+
+# ── contract ──────────────────────────────────────────────────────────────────
+def test_switch_defaults_off(monkeypatch):
+    monkeypatch.delenv(cm.MODEL_SWITCH, raising=False)
+    assert not cm.enabled()
+    monkeypatch.setenv(cm.MODEL_SWITCH, "0")
+    assert not cm.enabled()
+    monkeypatch.setenv(cm.MODEL_SWITCH, "1")
+    assert cm.enabled()
+
+
+@pytest.mark.parametrize("part", sorted(cm.BUNDLES))
+def test_bundle_is_the_scored_candidate(part):
+    name, digest, spec = cm.BUNDLES[part]
+    bundle = cm.load(part)
+    assert bundle["spec"] == spec and bundle["status"] == "development"
+    assert [str(f) for f in bundle["estimator"].feature_names_in_] == cm.FEATURES[part]
+    if IMPROVE.exists():
+        scored = IMPROVE / part / "candidate.joblib"
+        assert _sha(scored) == digest == _sha(APP / "models" / name)
+        manifest = (IMPROVE / part / "MANIFEST.sha256").read_text(encoding="utf-8")
+        assert f"{digest}  candidate.joblib" in manifest
+
+
+def test_load_refuses_changed_bytes(tmp_path, monkeypatch):
+    name = cm.BUNDLES["rv"][0]
+    (tmp_path / name).write_bytes((APP / "models" / name).read_bytes() + b"\0")
+    monkeypatch.setattr(cm, "MODELS", tmp_path)
+    with pytest.raises(ValueError, match="sha256"):
+        cm.load("rv")
+
+
+def test_platoon_and_missing_inputs():
+    side = cm.platoon(pd.Series(["R", "Right", "L", "Undefined", None, " left"]),
+                      pd.Series(["Right", "R", "Right", "Left", "Left", "L"]))
+    assert side.tolist()[:3] == [1.0, 1.0, 0.0] and side.iloc[5] == 1.0 and side.iloc[3:5].isna().all()
+    bundle = cm.load("rv")
+    base = dict(start_speed=90.0, spin_rate=2300.0, extension=6.0, az=15.0, ax=8.0, x0=-24.0, z0=70.0,
+                PX=0.0, PZ=2.5, same_side=1.0, balls=1.0, strikes=1.0)
+    x = pd.DataFrame([base, {**base, "PX": np.nan}, {**base, "balls": 4.0}, {**base, "strikes": -1.0},
+                      {**base, "same_side": np.nan}])
+    p = cm.predict(bundle, x)
+    assert np.isfinite(p.iloc[0]) and p.iloc[1:].isna().all()
+
+
+def test_location_surface_is_the_count_mix_average():
+    bundle = cm.load("rv")
+    physics = dict(start_speed=84.0, spin_rate=2400.0, extension=6.1, az=2.0, ax=-6.0, x0=-22.0, z0=68.0)
+    rows = pd.DataFrame({"Balls": [0, 0, 0, 3, 7], "Strikes": [0, 0, 0, 2, 1]})
+    mix = cm.count_mix(rows)
+    assert mix.to_dict() == {(0.0, 0.0): 0.75, (3.0, 2.0): 0.25}
+    px, pz = np.array([-0.5, 0.0, 0.5]), np.array([2.0, 3.0])
+    got = cm.location_surface(bundle, physics, mix, px, pz, 0)
+    grid = got[["PX", "PZ"]].assign(**physics, same_side=0.0)
+    want = sum(w * cm.predict(bundle, grid.assign(balls=b, strikes=s)).to_numpy() for (b, s), w in mix.items())
+    np.testing.assert_array_equal(got["run_value"].to_numpy(), want)
+    assert cm.count_mix(rows.iloc[4:]).to_dict() == {(0.0, 0.0): 1.0}
+
+
+# ── held-out parity: the app-side path against the scored predictions ─────────
+@pytest.fixture(scope="module")
+def improve():
+    if str(PORTAL / "src") not in sys.path:
+        sys.path.insert(0, str(PORTAL / "src"))
+    from portal import app_model_improve
+    return app_model_improve
+
+
+@needs_portal
+def test_trackman_heldout_reproduced_by_app_path(improve):
+    """Every held-out TrackMan row of both candidates, rebuilt from the raw files through the app's
+    own classifier, stuff_features and candidate_models code."""
+    run = json.loads((IMPROVE / "whiff" / "run.json").read_text(encoding="utf-8"))["input_sha256"]
+    assert json.loads((IMPROVE / "rv" / "run.json").read_text(encoding="utf-8"))["input_sha256"].items() >= {
+        k: v for k, v in run.items() if "TM_master" in k}.items()
+    for f in improve.se.TM_FILES:
+        assert _sha(PORTAL / f) == run[f], f
+    assert _sha(APP / "pitch_model.py") == run["pitcher-app/pitch_model.py"]
+    assert _sha(APP / "models" / pitch_model.CLASSIFIER_FILE) == run["pitcher-app/models/pitch_classifier.joblib"]
+    # Same input boundary as app_model_improve.trackman_predictors: pinned files, snapshot, dedupe.
+    raw = improve.snapshot(improve.read_trackman_inputs(), "Date", improve.TRACKMAN_SNAPSHOT, drop_undated=True)
+    raw = raw.drop_duplicates("Pitchuid").reset_index(drop=True)
+    cls = pitch_model.classify(raw, joblib.load(APP / "models" / pitch_model.CLASSIFIER_FILE))
+    f = pitch_model.stuff_features(raw, cls["Pitch_shape_ref"], cls["Pitch_shape"])
+    served = {"whiff": cm.xwhiff(raw, cls["Pitch_shape_ref"], cls["Pitch_shape"], cm.load("whiff")),
+              "rv": cm.predict(cm.load("rv"), cm.rv_inputs(raw, f))}
+    for part, pred in served.items():
+        h = _heldout(part, "trackman_usd")
+        got = pd.Series(pred.to_numpy(), index=raw["Pitchuid"].astype(str)).reindex(h["unit_id"]).to_numpy()
+        assert len(h) > 2000 and np.isfinite(got).all(), part
+        assert np.abs(got - h[SCORED[part]].to_numpy()).max() < TOL, part
+
+
+@pytest.fixture(scope="module")
+def trumedia(improve):
+    return improve.trumedia_frame()
+
+
+@needs_portal
+@pytest.mark.parametrize("part", sorted(SCORED))
+def test_trumedia_heldout_sample_reproduced_by_served_bundle(improve, trumedia, part):
+    """A fixed sample of held-out TruMedia rows (the app never sees TruMedia; this pins the bundle
+    copy and candidate_models.predict on the scorer's own TruMedia inputs)."""
+    rows = improve.aligned_rows(trumedia, part).set_index("unit_id")
+    h = _heldout(part, "trumedia_2025").sample(n=2000, random_state=SEED)
+    got = cm.predict(cm.load(part), rows.loc[h["unit_id"], cm.FEATURES[part]]).to_numpy()
+    assert np.isfinite(got).all()
+    assert np.abs(got - h[SCORED[part]].to_numpy()).max() < TOL
+
+
+# ── switch off: same rendered output as review-fixes; switch on: every page renders ─────
+def _render(app_dir: Path, data: Path, out: Path, **switches) -> dict:
+    env = {k: v for k, v in os.environ.items() if k != cm.MODEL_SWITCH}
+    env.update(switches)
+    subprocess.run([sys.executable, "-B", str(APP / "tests" / "apptest_dump.py"), str(app_dir), str(data), str(out)],
+                   env=env, check=True, cwd=out.parent, capture_output=True)
+    with open(out, "rb") as fh:
+        return pickle.load(fh)
+
+
+def _normalized(elements: list) -> list:
+    """Each element's serialized proto, with the random pandas Styler uuid of a styled table
+    blanked (the only part of a rendered page that differs between two runs of the same code)."""
+    from streamlit.proto.Dataframe_pb2 import Dataframe
+    out = []
+    for name, data in elements:
+        if name.endswith("Dataframe"):
+            uuid = Dataframe.FromString(data).arrow_data.styler.uuid.encode()
+            data = data.replace(uuid, b"_" * len(uuid)) if uuid else data
+        out.append((name, data))
+    return out
+
+
+@pytest.fixture(scope="module")
+def sample_csv(tmp_path_factory):
+    if not RAW.exists():
+        pytest.skip("TrackMan sample not present")
+    df = pd.read_csv(RAW, low_memory=False)
+    keep = df["Pitcher"].dropna().unique()[:2]
+    path = tmp_path_factory.mktemp("data") / "tm.csv"
+    df[df["Pitcher"].isin(keep)].head(600).to_csv(path, index=False)
+    return path
+
+
+def test_switch_off_renders_same_as_review_fixes(sample_csv, tmp_path):
+    # Both copies run from the same path: widget ids hash the script path.
+    app = tmp_path / "app"
+    archive = subprocess.run(["git", "-C", str(APP), "archive", REVIEW_FIXES], capture_output=True)
+    if archive.returncode:
+        pytest.skip(f"{REVIEW_FIXES} not available to git archive")
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(app, filter="data")
+    want = _render(app, sample_csv, tmp_path / "review_fixes.pkl")
+    shutil.rmtree(app)
+    shutil.copytree(APP, app, ignore=shutil.ignore_patterns(".git", "tests", "__pycache__", ".pytest_cache"))
+    got = _render(app, sample_csv, tmp_path / "candidate_off.pkl")
+    assert list(got) == list(want)
+    for page in want:
+        assert not got[page]["exceptions"], page
+        assert got[page]["warnings"] == want[page]["warnings"], page
+        assert _normalized(got[page]["elements"]) == _normalized(want[page]["elements"]), page
+
+
+def _xwhiff_column(rendered: dict) -> pd.Series:
+    import pyarrow as pa
+    from streamlit.proto.Dataframe_pb2 import Dataframe
+    (data,) = [d for n, d in rendered["Pitch Metric AVG Table"]["elements"] if n.endswith("Dataframe")]
+    table = pa.ipc.open_stream(Dataframe.FromString(data).arrow_data.data).read_all().to_pandas()
+    return table["xWhiff%"]
+
+
+def test_switch_on_serves_candidates_on_every_page(sample_csv, tmp_path):
+    off = _render(APP, sample_csv, tmp_path / "off.pkl")
+    on = _render(APP, sample_csv, tmp_path / "on.pkl", **{cm.MODEL_SWITCH: "1"})
+    assert list(on) == list(off)  # every page kept
+    for page in on:
+        assert not on[page]["exceptions"], page
+        assert not [w for w in on[page]["warnings"] if "could not be drawn" in w], page
+    a, b = _xwhiff_column(off), _xwhiff_column(on)
+    assert b.notna().any() and not np.allclose(a.to_numpy(float), b.to_numpy(float), equal_nan=True)
+    assert on["Ideal Pitch Locations"]["elements"] != off["Ideal Pitch Locations"]["elements"]

@@ -46,6 +46,7 @@ LOCAL_ARM_ANGLE = os.path.join(DATA_DIR, "armangle_final_fall_usd.csv")
 
 import pitch_model  # noqa: E402  (pitch classifier + Stuff+ scoring)
 import monitoring  # noqa: E402  (loaded file vs training data)
+import candidate_models  # noqa: E402  (proposed xWhiff b2 and location b; SERVING.md, default off)
 from pitch_model import MIN_STUFF_N, STUFF_LABEL, STUFF_TITLE  # noqa: E402
 
 
@@ -173,6 +174,8 @@ def load_models():
         "stuff": joblib.load(os.path.join(MODELS_DIR, pitch_model.STUFF_FILE)),
         "whiff": joblib.load(WHIFF_MODEL_PATH),
         "rv": joblib.load(os.path.join(MODELS_DIR, "rv_with_plateloc.joblib")),
+        **({"whiff_b2": candidate_models.load("whiff"), "rv_b": candidate_models.load("rv")}
+           if candidate_models.enabled() else {}),
     }
 
 
@@ -295,6 +298,8 @@ def build_frame(path: str) -> pd.DataFrame:
         okw = wf[feats].notna().all(1)
         df["xWhiff"] = np.nan
         df.loc[okw, "xWhiff"] = models["whiff"].predict(wf.loc[okw, feats])
+        if "whiff_b2" in models:  # proposed b2 replaces the column; SERVING.md
+            df["xWhiff"] = candidate_models.xwhiff(raw_df, ref, df["Pitch_shape"], models["whiff_b2"]).values
     except Exception:  # xWhiff is optional; never block the page
         df["xWhiff"] = np.nan
     # The operator's tag stays as data for comparison, cleaned to the app vocabulary.
@@ -819,6 +824,15 @@ def plot_ideal_pitch_locations():
     # Compute the average 'relside' per pitcher and assign pitcher_hand
     filtered_data["pitcher_hand"] = np.where(filtered_data["Pitcherthrows"].eq("Left"), "L", "R")
 
+    # Proposed b surface (SERVING.md): per-pitch b inputs built as the model was scored, before
+    # the renames below and from the raw release height.
+    models = load_models()
+    cand = None
+    if "rv_b" in models and not filtered_data.empty:
+        src = (filtered_data.assign(Relheight=filtered_data["relheight_uncleaned"])
+               if "relheight_uncleaned" in filtered_data.columns else filtered_data)
+        cand = candidate_models.rv_inputs(src, pitch_model.stuff_features(
+            src, filtered_data["Pitch_shape_ref"], filtered_data["Pitch_shape"]))
     
     
     # --- STEP 1: Map Raw Columns to Engineered Feature Names (if not already mapped) ---
@@ -891,6 +905,15 @@ def plot_ideal_pitch_locations():
         sub = filtered_data[filtered_data["Pitchtype"] == pitch_type]
         if sub.empty:
             return pd.DataFrame(), pd.DataFrame()
+        if cand is not None:
+            physics = cand.loc[sub.index, candidate_models.PHYSICS].median().to_dict()
+            if not np.isfinite(list(physics.values())).all():
+                return pd.DataFrame(), pd.DataFrame()
+            px_values = np.arange(px_min, px_max + px_step, px_step)
+            pz_values = np.arange(pz_min, pz_max + pz_step, pz_step)
+            mix = candidate_models.count_mix(sub)
+            return tuple(candidate_models.location_surface(models["rv_b"], physics, mix, px_values, pz_values, s)
+                         for s in (1, 0))
         # Exclude "same_side" for computing medians
         features_for_medians = [f for f in required_features if f != "same_side"]
         medians = sub[features_for_medians].median(numeric_only=True).to_dict()
