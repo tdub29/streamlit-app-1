@@ -4,7 +4,7 @@ every page renders the same elements as review-fixes (f6b2fc5), and the copy swi
 location page only.
 
 The held-out parity tests need the portal checkout (PORTAL_ROOT) with validation/app_model_improve
-from portal commit 00a06aa; they skip without it."""
+from the corrected-count re-runs (portal commits 333e707 and 09e0277); they skip without it."""
 import hashlib
 import io
 import json

@@ -1,8 +1,8 @@
 """Proposed replacement models for xWhiff and the plate-location run-value surface.
 
 Development candidates only (not validated for release): xWhiff b2 and plate-location b, fit
-and scored by baseball/src/portal/app_model_improve.py (portal commit 00a06aa). SERVING.md is
-the serving contract. Both switches default off; off, the app runs the shipped models and the
+and scored by baseball/src/portal/app_model_improve.py (corrected-count re-runs, portal commits
+333e707 and 09e0277). SERVING.md is the serving contract. Both switches default off; off, the app runs the shipped models and the
 shipped page copy, and this module's models are never loaded.
 
     PITCHER_APP_CANDIDATE_MODELS=1   xWhiff% uses b2 and the location surface uses b
@@ -27,7 +27,7 @@ BUNDLES = {
     "whiff": ("candidate_xwhiff_b2.joblib",
               "2363341faa7ab406836b60f9c6d78049a109262d50f0c7a5e7d69bf48f35777e", "b2"),
     "rv": ("candidate_rv_location_b.joblib",
-           "04c11b3b3286704fafcfbf304f3fdc4ec07749e5a9043e73d8c999306cd0e802", "b"),
+           "77bd6926a6c457ca6f7ad7c6b6132d7336055b6658b5322a33ea2a7c79e12b30", "b"),
 }
 PHYSICS = ["start_speed", "spin_rate", "extension", "az", "ax", "x0", "z0"]
 FEATURES = {

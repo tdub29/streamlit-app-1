@@ -30,13 +30,17 @@ environment variable.
 | | xWhiff b2 | plate-location b |
 |---|---|---|
 | App path | `models/candidate_xwhiff_b2.joblib` | `models/candidate_rv_location_b.joblib` |
-| sha256 | `2363341faa7ab406836b60f9c6d78049a109262d50f0c7a5e7d69bf48f35777e` | `04c11b3b3286704fafcfbf304f3fdc4ec07749e5a9043e73d8c999306cd0e802` |
-| Origin (portal `00a06aa`) | `validation/app_model_improve/whiff/candidate.joblib` | `validation/app_model_improve/rv/candidate.joblib` |
+| sha256 | `2363341faa7ab406836b60f9c6d78049a109262d50f0c7a5e7d69bf48f35777e` | `77bd6926a6c457ca6f7ad7c6b6132d7336055b6658b5322a33ea2a7c79e12b30` |
+| Origin | portal `333e707` (bytes unchanged since `00a06aa`), `validation/app_model_improve/whiff/candidate.joblib` | portal `09e0277`, `validation/app_model_improve/rv/candidate.joblib` |
 | Contents | dict: `part`, `spec`, `estimator`, `features`, `status: development` | same |
 | Estimator | LightGBM 4.6.0 `LGBMClassifier` (binary) | LightGBM 4.6.0 `LGBMRegressor` |
 | Prediction | `estimator.predict_proba(X)[:, 1]` | `estimator.predict(X)` |
 
 The app copies are byte-identical to the scored files (same sha256 as each run's `MANIFEST.sha256`).
+The corrected-count re-run refit b from the same training rows; its leaf values differ from the
+`00a06aa` bundle (`04c11b3b...`) only in the last digits (multithreaded float summation), and the two
+predict within 1.4e-17 runs of each other on all 24,586 held-out TruMedia and 6,249 held-out TrackMan
+pitches. The served copy is the re-run's, which reproduces its scored predictions exactly.
 `candidate_models.load` refuses a file whose sha256, `part`, `spec` or feature list differs; with the
 model switch on, a refused bundle stops the app at load instead of serving a different model.
 Runtime pins match the scoring venv: lightgbm 4.6.0, scikit-learn 1.8.0, pandas 3.0.2, numpy 2.4.4,
