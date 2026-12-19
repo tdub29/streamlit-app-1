@@ -18,9 +18,10 @@ scored. Fit and scoring code: `baseball/src/portal/app_model_improve.py` (`fit_c
 |---|---|---|
 | `PITCHER_APP_CANDIDATE_MODELS` | off | The xWhiff% column uses b2; the location surface uses b. |
 | `PITCHER_APP_RV_LOCATION_COPY` | off | The location page is retitled and captioned (see below). Independent of the model switch. |
+| `PITCHER_APP_STUFF_LABEL` | off | Stuff+ is named "Stuff+" and its pages carry a method credit to tjStuff+ (see below). Copy only. |
 
-Any value other than `1` (including unset) is off. With both off the app renders the same output as
-review-fixes `f6b2fc5` on every page (`test_switch_off_renders_same_as_review_fixes`).
+Any value other than `1` (including unset) is off. With every switch off the app renders the same
+output as review-fixes `f6b2fc5` on every page (`test_switch_off_renders_same_as_review_fixes`).
 `candidate_models.py` holds the loaders and feature code; `streamlit_app.py` calls it only behind
 the switches. On Streamlit Community Cloud a root-level secret of the same name is exposed as an
 environment variable.
@@ -140,6 +141,25 @@ awaiting Trevor's yes):
 
 The page, its controls and its surface are otherwise unchanged; the copy applies with either model.
 
+## Stuff+ label switch
+
+The live app (main `2916c01`) names the grade "TJStuff+" ("TJ Stuff+" on the colorbar). That is the
+name of Thomas Nestico's MLB model (`tnestico/tjstuff_plus`, MIT, created 2024-10-27, a model of a
+pitch's expected run value from its physical characteristics). This app's Stuff+ follows that method
+but is trained on NCAA pitches and scaled within pitch family. Review-fixes already shows "Stuff+ vs
+pitch type"; with `PITCHER_APP_STUFF_LABEL=1` the Stuff+ columns, the Pitch Classification caption and
+the Stuff+ Over Time title read "Stuff+", and the four pages that show Stuff+ values (Pitch Metric AVG
+Table, Pitch Classification, Break Plot - Stuff+, Stuff+ Over Time) carry this caption under the
+page title:
+
+> Stuff+ follows the method of Thomas Nestico's tjStuff+ (github.com/tnestico/tjstuff_plus), an MLB
+> model of a pitch's expected run value from its physical characteristics. This version is trained on
+> NCAA pitches and scaled to mean 100, SD 10 within pitch family.
+
+Copy only: no value, page, column or control changes, and every other page renders as with the switch
+off. Axis titles keep "Stuff+ (pitch shape, scaled within pitch type)". `pitcher_reports.py` (its page
+is not in the navigation) keeps its own "Stuff+ vs type" header.
+
 ## Checks
 
 `tests/test_candidate_serving.py`, in the pinned venv with `PORTAL_ROOT` set to the portal checkout:
@@ -155,6 +175,9 @@ The page, its controls and its surface are otherwise unchanged; the copy applies
   surface changes.
 - With the copy switch alone the location page is renamed and captioned in the same list position,
   its controls and surface are unchanged, and every other page renders as with both switches off.
+- With the label switch alone every page is kept, the four Stuff+ pages carry the credit, "Stuff+ vs
+  pitch type" appears on no page, the metric table's column reads "Stuff+", and every other page
+  renders as with the switch off.
 
 The held-out frame is the union of both TrackMan master files to 2025-11-20; the app loads one file
 with no date cut. Frame-dependent inputs (classifier shapes, fastball references) are computed over

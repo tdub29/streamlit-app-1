@@ -2,11 +2,13 @@
 
 Development candidates only (not validated for release): xWhiff b2 and plate-location b, fit
 and scored by baseball/src/portal/app_model_improve.py (corrected-count re-runs, portal commits
-333e707 and 09e0277). SERVING.md is the serving contract. Both switches default off; off, the app runs the shipped models and the
-shipped page copy, and this module's models are never loaded.
+333e707 and 09e0277), plus two proposed copy changes. SERVING.md is the serving contract. Every
+switch defaults off; off, the app runs the shipped models and the shipped page copy, and this
+module's models are never loaded.
 
     PITCHER_APP_CANDIDATE_MODELS=1   xWhiff% uses b2 and the location surface uses b
     PITCHER_APP_RV_LOCATION_COPY=1   location page retitled with the model-association caption
+    PITCHER_APP_STUFF_LABEL=1        Stuff+ columns and titles read "Stuff+", with a method credit
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ import pandas as pd
 MODELS = Path(__file__).resolve().parent / "models"
 MODEL_SWITCH = "PITCHER_APP_CANDIDATE_MODELS"
 COPY_SWITCH = "PITCHER_APP_RV_LOCATION_COPY"
+LABEL_SWITCH = "PITCHER_APP_STUFF_LABEL"
 
 # part: (file, sha256, spec), byte-identical to validation/app_model_improve/<part>/candidate.joblib
 BUNDLES = {
@@ -40,6 +43,13 @@ LOCATION_CAPTION = (
     "Predicted run value (batter view: lower is better for the pitcher) at each plate location for "
     "this pitch's typical shape. This is a model association, not validated, and it does not show "
     "that aiming at a spot changes results."
+)
+# "TJStuff+" names Thomas Nestico's MLB model; this app's Stuff+ only follows its method.
+STUFF_NAME = "Stuff+"
+STUFF_CREDIT = (
+    "Stuff+ follows the method of Thomas Nestico's tjStuff+ (github.com/tnestico/tjstuff_plus), an MLB "
+    "model of a pitch's expected run value from its physical characteristics. This version is trained "
+    "on NCAA pitches and scaled to mean 100, SD 10 within pitch family."
 )
 
 

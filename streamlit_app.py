@@ -48,6 +48,8 @@ import pitch_model  # noqa: E402  (pitch classifier + Stuff+ scoring)
 import monitoring  # noqa: E402  (loaded file vs training data)
 import candidate_models  # noqa: E402  (proposed xWhiff b2, location b and copy; SERVING.md, default off)
 from pitch_model import MIN_STUFF_N, STUFF_LABEL, STUFF_TITLE  # noqa: E402
+if candidate_models.enabled(candidate_models.LABEL_SWITCH):  # proposed name with a method credit; SERVING.md
+    STUFF_LABEL = candidate_models.STUFF_NAME
 
 
 # =========================
@@ -1387,9 +1389,12 @@ pages = {
     "Data Diagnostics": display_diagnostics,
 }
 selected_page = st.sidebar.radio("Select Plot", list(pages.keys()))
+STUFF_PAGES = {"Pitch Metric AVG Table", "Pitch Classification", "Break Plot - Stuff+", "Stuff+ Over Time"}
 
 # Display selected plot
 st.title(f"{selected_page}")
+if candidate_models.enabled(candidate_models.LABEL_SWITCH) and selected_page in STUFF_PAGES:
+    st.caption(candidate_models.STUFF_CREDIT)
 try:
     pages[selected_page]()
 except Exception as exc:  # thin or partial data: explain instead of a traceback

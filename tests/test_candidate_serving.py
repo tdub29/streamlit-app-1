@@ -30,6 +30,7 @@ PORTAL = Path(os.environ.get("PORTAL_ROOT", APP.parent))
 IMPROVE = PORTAL / "validation" / "app_model_improve"
 REVIEW_FIXES = "f6b2fc5"
 SCORED = {"whiff": "b2", "rv": "b"}  # held-out prediction column of each served candidate
+SWITCHES = (cm.MODEL_SWITCH, cm.COPY_SWITCH, cm.LABEL_SWITCH)
 TOL = 1e-9
 SEED = 20261215
 RAW = APP / "data" / "raw" / "usd_baseball_TM_master_file.csv"
@@ -49,7 +50,7 @@ def _heldout(part: str, source: str) -> pd.DataFrame:
 
 # ── contract ──────────────────────────────────────────────────────────────────
 def test_switches_default_off(monkeypatch):
-    for switch in (cm.MODEL_SWITCH, cm.COPY_SWITCH):
+    for switch in SWITCHES:
         monkeypatch.delenv(switch, raising=False)
         assert not cm.enabled(switch)
         monkeypatch.setenv(switch, "0")
@@ -159,7 +160,7 @@ def test_trumedia_heldout_sample_reproduced_by_served_bundle(improve, trumedia, 
 
 # ── switch off: same rendered output as review-fixes; switch on: every page renders ─────
 def _render(app_dir: Path, data: Path, out: Path, **switches) -> dict:
-    env = {k: v for k, v in os.environ.items() if k not in (cm.MODEL_SWITCH, cm.COPY_SWITCH)}
+    env = {k: v for k, v in os.environ.items() if k not in SWITCHES}
     env.update(switches)
     subprocess.run([sys.executable, "-B", str(APP / "tests" / "apptest_dump.py"), str(app_dir), str(data), str(out)],
                    env=env, check=True, cwd=out.parent, capture_output=True)
@@ -210,12 +211,15 @@ def test_switch_off_renders_same_as_review_fixes(sample_csv, tmp_path):
         assert _normalized(got[page]["elements"]) == _normalized(want[page]["elements"]), page
 
 
-def _xwhiff_column(rendered: dict) -> pd.Series:
+def _metric_table(rendered: dict) -> pd.DataFrame:
     import pyarrow as pa
     from streamlit.proto.Dataframe_pb2 import Dataframe
     (data,) = [d for n, d in rendered["Pitch Metric AVG Table"]["elements"] if n.endswith("Dataframe")]
-    table = pa.ipc.open_stream(Dataframe.FromString(data).arrow_data.data).read_all().to_pandas()
-    return table["xWhiff%"]
+    return pa.ipc.open_stream(Dataframe.FromString(data).arrow_data.data).read_all().to_pandas()
+
+
+def _xwhiff_column(rendered: dict) -> pd.Series:
+    return _metric_table(rendered)["xWhiff%"]
 
 
 @pytest.fixture(scope="module")
@@ -250,3 +254,18 @@ def test_copy_switch_retitles_the_location_page_only(sample_csv, rendered_off, t
     for other in off:
         if other != old:
             assert _normalized(copy[other]["elements"]) == _normalized(off[other]["elements"]), other
+
+
+def test_label_switch_names_stuff_plus_and_credits_the_method(sample_csv, rendered_off, tmp_path):
+    off = rendered_off
+    label = _render(APP, sample_csv, tmp_path / "label.pkl", **{cm.LABEL_SWITCH: "1"})
+    assert list(label) == list(off)  # every page kept, same order
+    credited = {"Pitch Metric AVG Table", "Pitch Classification", "Break Plot - Stuff+", "Stuff+ Over Time"}
+    for page in off:
+        text = b"".join(data for _, data in label[page]["elements"])
+        assert not label[page]["exceptions"], page
+        assert (cm.STUFF_CREDIT.encode() in text) == (page in credited), page
+        assert pitch_model.STUFF_LABEL.encode() not in text, page
+        if page not in credited:
+            assert _normalized(label[page]["elements"]) == _normalized(off[page]["elements"]), page
+    assert cm.STUFF_NAME in _metric_table(label).columns and pitch_model.STUFF_LABEL in _metric_table(off).columns
