@@ -1,8 +1,9 @@
 """Score the bundled TrackMan file with every model the app runs, keyed by PitchUID.
 
 The stored fixture (tests/fixtures/model_outputs.csv.gz) was written by this script at
-commit 2916c01; tests/test_model_outputs.py rescores with the current code and models and
-checks every difference against the one change made since (the classifier's decision rule).
+commit 2916c01; tests/test_model_outputs.py rescores with the current code and models: with the
+rule iii switch off the outputs equal the fixture, and with it on every difference is checked
+against the classifier's decision rule.
 
     python tests/golden.py --write
 """

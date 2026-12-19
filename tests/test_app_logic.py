@@ -12,11 +12,15 @@ pm = golden.pitch_model
 needs_sample = pytest.mark.skipif(not golden.RAW.exists(), reason="TrackMan sample not present")
 
 
-@pytest.fixture(scope="module")
-def scored():
+@pytest.fixture(scope="module", params=["argmax", "rule iii"])
+def scored(request):
+    """The bundled file classified under each shown-class rule (PITCHER_APP_RULE_III off and on)."""
     df = golden.load_sample()
     clf, stuff = golden.load(pm.CLASSIFIER_FILE), golden.load(pm.STUFF_FILE)
-    return df, pm.classify(df, clf), stuff
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(pm.RULE_III_SWITCH, "1" if request.param == "rule iii" else "0")
+        cls = pm.classify(df, clf)
+    return df, cls, stuff, request.param
 
 
 def test_report_release_point_uses_trumedia_relx_convention():
@@ -49,7 +53,7 @@ def test_cutter_primary_pitcher_gets_no_stuff_plus(scored):
     Stuff+ reference set never used a cutter as the reference (FF/SI/FA only), so the app does not
     substitute one. No pitcher in the bundled file is cutter-primary: all 8,302 classified pitches
     get Stuff+."""
-    df, cls, stuff = scored
+    df, cls, stuff, _ = scored
     base = pm.stuff_plus(df, cls["Pitch_shape_ref"], stuff, cls["Pitch_shape"])
     assert base.notna().sum() == cls["Pitch_shape"].notna().sum() == 8302
     pid = df["Pitcherid"].value_counts().index[0]
@@ -66,12 +70,14 @@ FAMILY = {"4S": "FB", "SI": "FB", "CT": "CT", "SL": "SL", "SW": "SL", "CB": "CB"
 
 @needs_sample
 def test_second_label_grading_leaves_top_label_stuff_unchanged(scored):
-    df, cls, stuff = scored
+    df, cls, stuff, rule = scored
     low = cls["Low_confidence"].astype(bool)
     assert low.any() and cls.loc[low, "Pitch_shape_2"].notna().all()
     assert (cls.loc[low, "Pitch_confidence"] < 0.6).all() and not (cls.loc[~low, "Pitch_confidence"] < 0.6).any()
-    # the runner-up ranks second on log-probability plus offset; its probability may be the higher one
-    adj = lambda p, s: np.log(p.astype(float)) + s.map(FAMILY).map(pm.DECISION_OFFSETS)  # noqa: E731
+    # the runner-up ranks second on log-probability plus the rule's offset (zero under argmax); under
+    # rule iii its probability may be the higher one
+    offsets = pm.DECISION_OFFSETS if rule == "rule iii" else dict.fromkeys(pm.DECISION_OFFSETS, 0.0)
+    adj = lambda p, s: np.log(p.astype(float)) + s.map(FAMILY).map(offsets)  # noqa: E731
     assert (adj(cls.loc[low, "Pitch_confidence_2"], cls.loc[low, "Pitch_shape_2"])
             <= adj(cls.loc[low, "Pitch_confidence"], cls.loc[low, "Pitch_shape"])).all()
     assert cls.loc[low, "Pitch_shape"].map(FAMILY).eq(cls.loc[low, "Pitch_class"]).all()
@@ -101,7 +107,10 @@ def test_reference_file_holds_aggregates_only():
     c = ref["classifier"]
     assert set(c["inputs"]) == set(golden.load(pm.CLASSIFIER_FILE)["features"])
     assert set(ref["stuff"]["inputs"]) == set(golden.load(pm.STUFF_FILE)["features"])
-    assert abs(sum(c["class_mix"].values()) - 1) < 1e-9 and c["teams"] and 0 < c["low_conf_rate"] < 1
+    for rates in (c, c["argmax"]):  # rule iii at the top level, the live argmax rule nested
+        assert abs(sum(rates["class_mix"].values()) - 1) < 1e-9 and 0 < rates["low_conf_rate"] < 1
+        assert 0 < rates["auto_disagree"] < 1
+    assert c["teams"] and c["argmax"]["class_mix"] != c["class_mix"]
     assert all(set(v) == {"n", "quantiles", "edges", "share"} for v in c["inputs"].values())
     assert "PitchUID" not in json.dumps(ref) and len(json.dumps(ref)) < 100_000
 

@@ -2,9 +2,17 @@
 
 Needs the portal checkout (tdub29/portal-app) and its gitignored TrackMan and TruMedia
 exports: the classifier's training rows come from portal.pitch_classifier.prepare(load_trackman()),
-the Stuff+ scale reference rows from portal.stuff_velo.load().
+the Stuff+ scale reference rows from portal.stuff_velo.load(). The classifier's predicted class mix,
+low-confidence and AutoPitchType rates are stored under rule iii at the top level and under the
+live argmax rule in classifier.argmax (pitch_model.decide, SERVING.md).
 
     python scripts/build_reference.py --portal ..
+    python scripts/build_reference.py --portal .. --add-only   # add the blocks below, keep the rest
+
+--add-only keeps every block of the existing file and writes only classifier.argmax, after checking
+that the rule iii rates recomputed from today's rows equal the stored ones. A full rebuild reads
+today's portal loaders: the Stuff+ block would move to the corrected 2025 count parse, which
+changes the served Data Diagnostics page.
 """
 from __future__ import annotations
 
@@ -17,6 +25,7 @@ from pathlib import Path
 
 import joblib
 import numpy as np
+import pandas as pd
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
@@ -28,24 +37,57 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build(portal: Path) -> dict:
+RATES = ("class_mix", "low_conf_rate", "auto_disagree")
+
+
+def _portal(portal: Path):
     sys.path.insert(0, str(portal / "src"))
     from portal import pitch_classifier as pc, stuff_velo as sv
+    return pc, sv
 
+
+def _model(name: str):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        clf = joblib.load(APP / "models" / pitch_model.CLASSIFIER_FILE)
-        stuff = joblib.load(APP / "models" / pitch_model.STUFF_FILE)
+        return joblib.load(APP / "models" / name)
 
+
+def classifier_rows(pc) -> pd.DataFrame:
     raw = pc._read_union(pc.TRACKMAN_FILES, "PitchUID")
     t = pc.load_trackman()
     t["team"] = raw["PitcherTeam"].astype(str).to_numpy()
-    tr = pc.prepare(t)
+    return pc.prepare(t)
+
+
+def mix(y, classes) -> dict:
+    return {k: float(np.mean(y == k)) for k in classes}
+
+
+def rates(tr: pd.DataFrame, clf: dict, offsets: bool) -> dict:
+    """Predicted class mix, low-confidence rate and AutoPitchType disagreement on the training rows
+    under one shown-class rule (offsets True: rule iii; False: argmax)."""
     proba = clf["model"].predict_proba(tr[clf["features"]].to_numpy())
-    top, _ = pitch_model.decide(proba, clf["classes"])
+    top, _ = pitch_model.decide(proba, clf["classes"], offsets)
     pred, conf = np.array(clf["classes"])[top], proba[np.arange(len(top)), top]
     auto = tr["auto"].notna().to_numpy()
-    mix = lambda y: {k: float(np.mean(y == k)) for k in clf["classes"]}  # noqa: E731
+    return {"class_mix": mix(pred, clf["classes"]), "low_conf_rate": float(np.mean(conf < clf["low_conf"])),
+            "auto_disagree": float(np.mean(pred[auto] != tr["auto"].to_numpy()[auto]))}
+
+
+def add_only(portal: Path, ref: dict) -> dict:
+    """The existing reference with classifier.argmax (re)computed; every other block kept as is."""
+    pc, _ = _portal(portal)
+    clf, tr = _model(pitch_model.CLASSIFIER_FILE), classifier_rows(pc)
+    if len(tr) != ref["classifier"]["n_pitches"] or rates(tr, clf, True) != {k: ref["classifier"][k] for k in RATES}:
+        raise SystemExit("The classifier training rows no longer give the stored rule iii rates; run a full rebuild.")
+    ref["classifier"]["argmax"] = rates(tr, clf, False)
+    return ref
+
+
+def build(portal: Path) -> dict:
+    pc, sv = _portal(portal)
+    clf, stuff = _model(pitch_model.CLASSIFIER_FILE), _model(pitch_model.STUFF_FILE)
+    tr = classifier_rows(pc)
 
     s = sv.load()
     with warnings.catch_warnings():
@@ -60,10 +102,9 @@ def build(portal: Path) -> dict:
             "n_pitches": int(len(tr)), "n_pitchers": int(tr["pitcher"].nunique()),
             "dates": [str(tr["date"].min().date()), str(tr["date"].max().date())],
             "inputs": {c: monitoring.profile(tr[c]) for c in clf["features"]},
-            "class_mix": mix(pred), "tag_mix": mix(tr["label"].to_numpy()),
-            "low_conf_rate": float(np.mean(conf < clf["low_conf"])),
-            "auto_disagree": float(np.mean(pred[auto] != tr["auto"].to_numpy()[auto])),
-            "auto_n": int(auto.sum()),
+            **rates(tr, clf, True), "argmax": rates(tr, clf, False),
+            "tag_mix": mix(tr["label"].to_numpy(), clf["classes"]),
+            "auto_n": int(tr["auto"].notna().sum()),
             "teams": sorted(tr["team"].unique().tolist()),
         },
         "stuff": {
@@ -81,7 +122,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--portal", type=Path, default=APP.parent, help="portal-app checkout root")
     ap.add_argument("--out", type=Path, default=monitoring.REFERENCE)
+    ap.add_argument("--add-only", action="store_true", help="keep the existing blocks; write only the added ones")
     a = ap.parse_args()
-    ref = build(a.portal.resolve())
+    ref = add_only(a.portal.resolve(), monitoring.load_reference(a.out)) if a.add_only else build(a.portal.resolve())
     a.out.write_text(json.dumps(ref, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(a.out, ref["classifier"]["n_pitches"], ref["stuff"]["n_pitches"], sha256(a.out))

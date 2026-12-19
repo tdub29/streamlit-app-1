@@ -1,7 +1,7 @@
-"""Candidate serving (SERVING.md). The bundles are the scored bytes, both switches default off,
-the app-side path reproduces the scored held-out candidate predictions, with both switches off
-every page renders the same elements as review-fixes (f6b2fc5), and the copy switch retitles the
-location page only.
+"""Candidate serving (SERVING.md). The bundles are the scored bytes, every switch defaults off,
+the app-side path reproduces the scored held-out candidate predictions, with only the rule iii
+switch on every page renders the same elements as review-fixes (f6b2fc5), the copy switch retitles
+the location page only and the label switch renames Stuff+ and adds its method credit only.
 
 The held-out parity tests need the portal checkout (PORTAL_ROOT) with validation/app_model_improve
 from the corrected-count re-runs (portal commits 333e707 and 09e0277); they skip without it."""
@@ -30,7 +30,7 @@ PORTAL = Path(os.environ.get("PORTAL_ROOT", APP.parent))
 IMPROVE = PORTAL / "validation" / "app_model_improve"
 REVIEW_FIXES = "f6b2fc5"
 SCORED = {"whiff": "b2", "rv": "b"}  # held-out prediction column of each served candidate
-SWITCHES = (cm.MODEL_SWITCH, cm.COPY_SWITCH, cm.LABEL_SWITCH)
+SWITCHES = (cm.MODEL_SWITCH, cm.COPY_SWITCH, cm.LABEL_SWITCH, pitch_model.RULE_III_SWITCH)
 TOL = 1e-9
 SEED = 20261215
 RAW = APP / "data" / "raw" / "usd_baseball_TM_master_file.csv"
@@ -57,6 +57,9 @@ def test_switches_default_off(monkeypatch):
         assert not cm.enabled(switch)
         monkeypatch.setenv(switch, "1")
         assert cm.enabled(switch)
+    for value, on in (("", False), ("0", False), ("1", True), (" 1 ", True), ("true", False)):
+        monkeypatch.setenv(pitch_model.RULE_III_SWITCH, value)
+        assert pitch_model.rule_iii() is on is cm.enabled(pitch_model.RULE_III_SWITCH)
 
 
 @pytest.mark.parametrize("part", sorted(cm.BUNDLES))
@@ -117,15 +120,20 @@ def improve():
 
 
 @needs_portal
-def test_trackman_heldout_reproduced_by_app_path(improve):
+def test_trackman_heldout_reproduced_by_app_path(improve, monkeypatch):
     """Every held-out TrackMan row of both candidates, rebuilt from the raw files through the app's
-    own classifier, stuff_features and candidate_models code."""
+    own classifier, stuff_features and candidate_models code. The scorer ran review-fixes'
+    pitch_model.py, whose labels are rule iii's, so the app reproduces it with that switch on."""
+    monkeypatch.setenv(pitch_model.RULE_III_SWITCH, "1")
     run = json.loads((IMPROVE / "whiff" / "run.json").read_text(encoding="utf-8"))["input_sha256"]
     assert json.loads((IMPROVE / "rv" / "run.json").read_text(encoding="utf-8"))["input_sha256"].items() >= {
         k: v for k, v in run.items() if "TM_master" in k}.items()
     for f in improve.se.TM_FILES:
         assert _sha(PORTAL / f) == run[f], f
-    assert _sha(APP / "pitch_model.py") == run["pitcher-app/pitch_model.py"]
+    scored_code = subprocess.run(["git", "-C", str(APP), "show", f"{REVIEW_FIXES}:pitch_model.py"],
+                                 capture_output=True, check=True).stdout  # LF; the scorer's checkout may be CRLF
+    assert run["pitcher-app/pitch_model.py"] in {hashlib.sha256(b).hexdigest()
+                                                 for b in (scored_code, scored_code.replace(b"\n", b"\r\n"))}
     assert _sha(APP / "models" / pitch_model.CLASSIFIER_FILE) == run["pitcher-app/models/pitch_classifier.joblib"]
     # Same input boundary as app_model_improve.trackman_predictors: pinned files, snapshot, dedupe.
     raw = improve.snapshot(improve.read_trackman_inputs(), "Date", improve.TRACKMAN_SNAPSHOT, drop_undated=True)
@@ -139,6 +147,15 @@ def test_trackman_heldout_reproduced_by_app_path(improve):
         got = pd.Series(pred.to_numpy(), index=raw["Pitchuid"].astype(str)).reindex(h["unit_id"]).to_numpy()
         assert len(h) > 2000 and np.isfinite(got).all(), part
         assert np.abs(got - h[SCORED[part]].to_numpy()).max() < TOL, part
+    # Rule iii off (the default): the fastball reference is unchanged and b2 reads the shown shape only
+    # through is_fastball, so b2 moves only where the two rules' shapes disagree on it; b reads no label.
+    monkeypatch.setenv(pitch_model.RULE_III_SWITCH, "0")
+    cls0 = pitch_model.classify(raw, joblib.load(APP / "models" / pitch_model.CLASSIFIER_FILE))
+    assert cls0["Pitch_shape_ref"].equals(cls["Pitch_shape_ref"])
+    off = cm.xwhiff(raw, cls0["Pitch_shape_ref"], cls0["Pitch_shape"], cm.load("whiff"))
+    fastball = lambda shape: shape.isin(["4S", "SI"])  # noqa: E731
+    moved = (off - served["whiff"]).abs().gt(0)
+    assert moved.any() and not (moved & fastball(cls0["Pitch_shape"]).eq(fastball(cls["Pitch_shape"]))).any()
 
 
 @pytest.fixture(scope="module")
@@ -192,7 +209,7 @@ def sample_csv(tmp_path_factory):
     return path
 
 
-def test_switch_off_renders_same_as_review_fixes(sample_csv, tmp_path):
+def test_rule_iii_alone_renders_same_as_review_fixes(sample_csv, tmp_path):
     # Both copies run from the same path: widget ids hash the script path.
     app = tmp_path / "app"
     archive = subprocess.run(["git", "-C", str(APP), "archive", REVIEW_FIXES], capture_output=True)
@@ -203,7 +220,7 @@ def test_switch_off_renders_same_as_review_fixes(sample_csv, tmp_path):
     want = _render(app, sample_csv, tmp_path / "review_fixes.pkl")
     shutil.rmtree(app)
     shutil.copytree(APP, app, ignore=shutil.ignore_patterns(".git", "tests", "__pycache__", ".pytest_cache"))
-    got = _render(app, sample_csv, tmp_path / "candidate_off.pkl")
+    got = _render(app, sample_csv, tmp_path / "candidate_rule_iii.pkl", **{pitch_model.RULE_III_SWITCH: "1"})
     assert list(got) == list(want)
     for page in want:
         assert not got[page]["exceptions"], page

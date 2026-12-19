@@ -27,9 +27,9 @@ So much of this repo is thanks to the great work of Thomas Nestico, Kyle Bland, 
 ### Pitch labels
 
 - Pitch types come from `models/pitch_classifier.joblib`, a spline multinomial logit on fastball-relative TrackMan features, trained on 6,843 operator-tagged pitches from 41 pitchers. It scores five classes: fastball, cutter, slider, curveball and changeup.
-- The shown class is the one with the highest log-probability after a fixed offset per class: fastball 0, cutter +0.5, slider -0.5, curveball +0.25, changeup +0.5. The probabilities themselves are the model's.
+- The shown class is the one with the highest probability, as on the live app. Under the rule iii candidate (`PITCHER_APP_RULE_III=1`, off by default; see `SERVING.md`) it is the one with the highest log-probability after a fixed offset per class: fastball 0, cutter +0.5, slider -0.5, curveball +0.25, changeup +0.5. The probabilities themselves are the model's either way.
 - Each pitcher's fastballs, sliders and changeups are then split by shape into four-seam or sinker, slider or sweeper, and changeup or splitter.
-- A pitch whose shown class has probability under 0.6 is flagged. It is also graded as its second type, the runner-up under the same offsets.
+- A pitch whose shown class has probability under 0.6 is flagged. It is also graded as its second type, the runner-up under the same rule.
 - The TrackMan `TaggedPitchType` is kept as a separate column and shown next to flagged pitches.
 
 ### Data inputs

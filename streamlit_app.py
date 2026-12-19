@@ -1275,9 +1275,10 @@ def display_pitch_classification():
     d = filtered_data
     flagged = d[d["Low_confidence"].fillna(False).astype(bool)]
     st.write(f"### Pitch classification for {selected_pitcher}")
+    rule = ("the shown class has the highest log-probability after a fixed per-class offset"
+            if pitch_model.rule_iii() else "the shown class has the highest probability")  # SERVING.md
     st.caption("Pitch types come from a spline multinomial logit trained on operator-tagged TrackMan "
-               "pitches: the shown class has the highest log-probability after a fixed per-class "
-               "offset, then classes are split into shapes per pitcher. Pitches whose shown class has "
+               f"pitches: {rule}, then classes are split into shapes per pitcher. Pitches whose shown class has "
                "probability under 0.6 are flagged for a second look and also graded as the second type. "
                f"{STUFF_LABEL}: mean 100, SD 10 within each pitch type on 17,031 2025 pitches. "
                "xRV/100: the same model's expected run value per 100 pitches, batter view "

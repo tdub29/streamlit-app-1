@@ -4,15 +4,19 @@ Both models are trained in the baseball repo (tdub29/portal-app, src/portal/
 pitch_classifier.py and src/portal/stuff_velo.py) and exported as joblib bundles into
 models/. The feature code below is a copy of that repo's, kept in step by hand: the
 classifier uses label-free fastball-relative features with LHP mirroring; the shown class is
-the highest log-probability plus a fixed per-class offset (DECISION_OFFSETS), then a per-pitcher
-shape split (four-seam/sinker, slider/sweeper, changeup/splitter). Stuff+ takes each pitcher's
-fastball reference from the shapes of the highest-probability class (no offsets).
+the highest probability, as on the live app, or under the rule iii candidate
+(PITCHER_APP_RULE_III=1, SERVING.md) the highest log-probability plus a fixed per-class offset
+(DECISION_OFFSETS); then a per-pitcher shape split (four-seam/sinker, slider/sweeper,
+changeup/splitter). Stuff+ takes each pitcher's fastball reference from the shapes of the
+highest-probability class (no offsets).
 
 Inputs are TrackMan rows with the app's capitalized headers (Relspeed, Spinrate,
 Spinaxis, Inducedvertbreak, Horzbreak, Relheight, Relside, Extension, Pitcherthrows).
 Rows that cannot be scored come back as "unclassified" with NaN Stuff+, never an error.
 """
 from __future__ import annotations
+
+import os
 
 import numpy as np
 import pandas as pd
@@ -30,9 +34,15 @@ RAW = list(TM)
 MIN_STUFF_N = 30  # Stuff+ means over fewer pitches than this are not shown
 STUFF_LABEL = "Stuff+ vs pitch type"
 STUFF_TITLE = "Stuff+ (pitch shape, scaled within pitch type)"
-# Added to each class's log-probability before the argmax that picks the shown class; the
-# probabilities themselves are the model's, unchanged.
+# Rule iii candidate (default off): added to each class's log-probability before the argmax that
+# picks the shown class. Off, the shown class is the plain argmax. The probabilities are the model's.
+RULE_III_SWITCH = "PITCHER_APP_RULE_III"
 DECISION_OFFSETS = {"FB": 0.0, "CT": 0.5, "SL": -0.5, "CB": 0.25, "CH": 0.5}
+
+
+def rule_iii() -> bool:
+    """PITCHER_APP_RULE_III is "1" (the same test as candidate_models.enabled)."""
+    return os.environ.get(RULE_III_SWITCH, "").strip() == "1"
 
 
 # ── features (copy of portal.pitch_classifier) ───────────────────────────────
@@ -132,18 +142,23 @@ def rule_shape(cls: pd.Series, f: pd.DataFrame) -> pd.Series:
     return out
 
 
-def decide(proba: np.ndarray, classes) -> tuple[np.ndarray, np.ndarray]:
-    """Column index of the shown class and of the runner-up: the highest and second highest
-    log-probability plus DECISION_OFFSETS (first column wins a tie)."""
-    score = np.log(np.clip(proba, 1e-12, 1)) + np.array([DECISION_OFFSETS[c] for c in classes])
+def decide(proba: np.ndarray, classes, offsets: bool | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Column index of the shown class and of the runner-up (first column wins a tie). With offsets
+    (default: rule_iii()), the highest and second highest log-probability plus DECISION_OFFSETS;
+    without, the highest and second highest probability."""
+    if rule_iii() if offsets is None else offsets:
+        score = np.log(np.clip(proba, 1e-12, 1)) + np.array([DECISION_OFFSETS[c] for c in classes])
+    else:
+        score = np.array(proba, dtype=float)  # a copy: the runner-up step writes into it
     top = score.argmax(1)
     score[np.arange(len(score)), top] = -np.inf
     return top, score.argmax(1)
 
 
 def classify(df: pd.DataFrame, bundle: dict) -> pd.DataFrame:
-    """Per-pitch class (decide()), shape, app pitch name, the shown class's probability and the
-    low-confidence flag (that probability under bundle["low_conf"]), plus the runner-up class
+    """Per-pitch class (decide(): argmax, or rule iii when switched on), shape, app pitch name, the
+    shown class's probability and the low-confidence flag (that probability under
+    bundle["low_conf"]), plus the runner-up class
     (shape from the pitch's own value) and its probability. Pitch_shape_ref is the shape of the
     highest-probability class (no offsets): the Stuff+ fastball reference (stuff_features shape)."""
     out = _empty(df.index)

@@ -1,6 +1,7 @@
 """Every model output the app shows on the bundled TrackMan file, audited against the 2916c01
-fixture (tests/fixtures/model_outputs.csv.gz). The only intended change since then is the decision
-rule: the shown class is the highest log-probability plus a per-class offset. So the classifier's
+fixture (tests/fixtures/model_outputs.csv.gz). With the rule iii switch off (the default) every
+output equals 2916c01's. With it on (PITCHER_APP_RULE_III=1) the only change is the decision rule:
+the shown class is the highest log-probability plus a per-class offset. So the classifier's
 probabilities equal 2916c01's (tests/fixtures/classifier_proba_2916c01.csv.gz), the labels are that
 rule applied to them. Stuff+ and xWhiff take the fastball reference from the shapes of the
 highest-probability class, which are 2916c01's shapes, so a value moves only on a pitch whose shown
@@ -23,7 +24,18 @@ def same(a, b):
     return ((a == b) | (a.isna() & b.isna())).astype(bool)
 
 
-def test_changes_since_2916c01_are_the_decision_rule():
+def test_switch_off_outputs_equal_2916c01(monkeypatch):
+    monkeypatch.delenv(pm.RULE_III_SWITCH, raising=False)
+    want = pd.read_csv(golden.FIXTURE, float_precision="round_trip")
+    got = golden.score().reset_index(drop=True)
+    assert got["PitchUID"].tolist() == want["PitchUID"].tolist() and len(want) == 8523
+    for c in want.columns:
+        assert same(got[c], want[c]).all(), c
+    assert same(got["Pitch_shape_ref"], want["Pitch_shape"]).all()
+
+
+def test_rule_iii_changes_since_2916c01_are_the_decision_rule(monkeypatch):
+    monkeypatch.setenv(pm.RULE_III_SWITCH, "1")
     want = pd.read_csv(golden.FIXTURE, float_precision="round_trip")
     p0 = pd.read_csv(PROBA, float_precision="round_trip")
     df = golden.load_sample()

@@ -1,9 +1,10 @@
 """Compare a TrackMan file with the data the pitch classifier and Stuff+ were trained on.
 
 The reference (models/reference_profile.json) holds aggregates only: per-input quantiles and
-decile bins, the training class mix, low-confidence and AutoPitchType disagreement rates and
-team codes. scripts/build_reference.py writes it; the app's Data Diagnostics page and
-scripts/check_drift.py read it through run_checks().
+decile bins, the training class mix, low-confidence and AutoPitchType disagreement rates (under
+rule iii at the top level, under the live argmax rule in classifier.argmax) and team codes.
+scripts/build_reference.py writes it; the app's Data Diagnostics page and scripts/check_drift.py
+read it through run_checks().
 """
 from __future__ import annotations
 
@@ -89,6 +90,7 @@ def run_checks(df: pd.DataFrame, models: dict, ref: dict) -> pd.DataFrame:
     add = lambda g, c, v, t, n, p, s: rows.append(  # noqa: E731
         {"Group": g, "Check": c, "Loaded": v, "Training": t, "Pitches": n, "Pitchers": p, "Status": s})
     clf, cref = models["classifier"], ref["classifier"]
+    rates = cref if pitch_model.rule_iii() else cref["argmax"]  # training rates under the shown-class rule in use
     pid = df["Pitcherid"] if "Pitcherid" in df.columns else df.get("Pitcher", pd.Series("?", index=df.index))
 
     f = pitch_model.classifier_frame(df, clf["features"])
@@ -106,22 +108,22 @@ def run_checks(df: pd.DataFrame, models: dict, ref: dict) -> pd.DataFrame:
     ns, ps = int(scored.sum()), int(pid[scored].nunique())
     if ns:
         mix = _mix(cls.loc[scored, "Pitch_class"], clf["classes"])
-        tvd = 0.5 * sum(abs(mix[k] - cref["class_mix"][k]) for k in clf["classes"])
+        tvd = 0.5 * sum(abs(mix[k] - rates["class_mix"][k]) for k in clf["classes"])
         add("Classifier output", "predicted class mix: total variation distance", tvd, 0.0, ns, ps,
             status(tvd, CLASS_TVD_WARN, CLASS_TVD_ALERT, ns))
         for k in clf["classes"]:
-            add("Classifier output", f"share predicted {k}", mix[k], cref["class_mix"][k], ns, ps, "-")
+            add("Classifier output", f"share predicted {k}", mix[k], rates["class_mix"][k], ns, ps, "-")
         low = float(cls.loc[scored, "Low_confidence"].mean())
         add("Classifier output", f"low-confidence rate (shown-class probability < {clf['low_conf']})", low,
-            cref["low_conf_rate"], ns, ps, status(low - cref["low_conf_rate"], LOWCONF_WARN, LOWCONF_ALERT, ns))
+            rates["low_conf_rate"], ns, ps, status(low - rates["low_conf_rate"], LOWCONF_WARN, LOWCONF_ALERT, ns))
         if "Autopitchtype" in df.columns:
             auto = df.loc[scored, "Autopitchtype"].map(AUTO_CLASS)
             both = auto.notna()
             if both.any():
                 dis = float((cls.loc[scored, "Pitch_class"][both] != auto[both]).mean())
                 nb = int(both.sum())
-                add("Classifier output", "disagreement with AutoPitchType", dis, cref["auto_disagree"], nb,
-                    int(pid[scored][both].nunique()), status(dis - cref["auto_disagree"], AUTO_WARN, AUTO_ALERT, nb))
+                add("Classifier output", "disagreement with AutoPitchType", dis, rates["auto_disagree"], nb,
+                    int(pid[scored][both].nunique()), status(dis - rates["auto_disagree"], AUTO_WARN, AUTO_ALERT, nb))
 
     sref, sb = ref["stuff"], models["stuff"]
     sf = (pitch_model.stuff_features(df, cls["Pitch_shape_ref"], cls["Pitch_shape"])

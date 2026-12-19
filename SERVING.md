@@ -19,9 +19,13 @@ scored. Fit and scoring code: `baseball/src/portal/app_model_improve.py` (`fit_c
 | `PITCHER_APP_CANDIDATE_MODELS` | off | The xWhiff% column uses b2; the location surface uses b. |
 | `PITCHER_APP_RV_LOCATION_COPY` | off | The location page is retitled and captioned (see below). Independent of the model switch. |
 | `PITCHER_APP_STUFF_LABEL` | off | Stuff+ is named "Stuff+" and its pages carry a method credit to tjStuff+ (see below). Copy only. |
+| `PITCHER_APP_RULE_III` | off | The shown pitch class is rule iii's (decision offsets) instead of the argmax (see below). Not part of the proposed ship. |
 
-Any value other than `1` (including unset) is off. With every switch off the app renders the same
-output as review-fixes `f6b2fc5` on every page (`test_switch_off_renders_same_as_review_fixes`).
+Any value other than `1` (including unset) is off. With `PITCHER_APP_RULE_III=1` and every other
+switch off the app renders the same output as review-fixes `f6b2fc5` on every page
+(`test_rule_iii_alone_renders_same_as_review_fixes`). With every switch off the pitch labels are the
+live app's argmax and every model output on the bundled TrackMan file equals live main `2916c01`'s
+(`test_switch_off_outputs_equal_2916c01`).
 `candidate_models.py` holds the loaders and feature code; `streamlit_app.py` calls it only behind
 the switches. On Streamlit Community Cloud a root-level secret of the same name is exposed as an
 environment variable.
@@ -160,17 +164,47 @@ Copy only: no value, page, column or control changes, and every other page rende
 off. Axis titles keep "Stuff+ (pitch shape, scaled within pitch type)". `pitcher_reports.py` (its page
 is not in the navigation) keeps its own "Stuff+ vs type" header.
 
+## Rule iii switch
+
+Rule iii (review-fixes `efa08b5` and `6faf847`) shows the class with the highest log-probability plus
+a fixed per-class offset (FB 0, CT +0.5, SL -0.5, CB +0.25, CH +0.5) instead of the most probable
+class. The probabilities, the 0.6 flag on the shown class's probability, the runner-up grading and
+the Stuff+ fastball reference (always the highest-probability class) are the same under both rules.
+Rule iii is an open owner decision and not part of the proposed ship, so it sits behind
+`PITCHER_APP_RULE_III`, default off (`pitch_model.decide`).
+
+- Off: the shown class is the argmax of the shipped probabilities, as on the live app, and every
+  model output on the bundled TrackMan file (labels, shapes, confidences, flags, Stuff+, xWhiff, run
+  value; 8,523 rows) equals the `2916c01` fixture.
+- On: review-fixes `f6b2fc5` byte for byte. On the bundled file it moves the class of 704 of 8,302
+  scored pitches (the shape of 1,273, the fastball flag of 233) and raises the flagged count from
+  1,774 to 1,813.
+- The Pitch Classification caption names the rule in use. The Data Diagnostics class-mix,
+  low-confidence and AutoPitchType checks compare with training rates under the same rule:
+  `reference_profile.json` keeps rule iii's at the top level and adds the argmax rates in
+  `classifier.argmax` (`scripts/build_reference.py --add-only`, which first checks that today's
+  training rows reproduce the stored rule iii rates; the argmax rates equal the `5e9b298` reference
+  built before rule iii).
+- xWhiff b2 interaction: the scorer ran review-fixes' `pitch_model.py`, so b2's TrackMan predictions
+  were scored on rule iii labels. b2 reads the label only through `is_fastball` (the fastball
+  reference does not move), so with rule iii off b2 differs from its scored prediction on 33 of the
+  2,657 held-out TrackMan swings (largest difference 0.144), each a pitch whose shown shape's
+  fastball flag differs between the two rules. The TruMedia evidence below does not use the app
+  classifier (its `is_fastball` comes from the TruMedia pitch type). b reads no label.
+
 ## Checks
 
 `tests/test_candidate_serving.py`, in the pinned venv with `PORTAL_ROOT` set to the portal checkout:
 
 - Every held-out TrackMan row of both candidates (2,657 b2 swings, 6,249 b pitches), rebuilt from the
-  raw TrackMan files through the app's own classifier, `stuff_features` and `candidate_models`,
-  reproduces the scored prediction; tolerance 1e-9 (observed maximum difference 0).
+  raw TrackMan files through the app's own classifier, `stuff_features` and `candidate_models` with
+  rule iii on, reproduces the scored prediction; tolerance 1e-9 (observed maximum difference 0). With
+  rule iii off, b2 moves only on pitches whose fastball flag differs between the two rules.
 - A fixed sample of 2,000 held-out TruMedia rows per candidate, built by the scorer's own TruMedia
   loader, reproduces the scored prediction through the app bundle and `candidate_models.predict`.
-- With both switches off every page renders the same elements as review-fixes `f6b2fc5` (serialized
-  protos; only the random pandas Styler id of a styled table is blanked).
+- With rule iii alone on every page renders the same elements as review-fixes `f6b2fc5` (serialized
+  protos; only the random pandas Styler id of a styled table is blanked). With every switch off, every
+  model output on the bundled file equals `2916c01`'s (`tests/test_model_outputs.py`).
 - With the model switch on every page still renders, the xWhiff% column changes and the location
   surface changes.
 - With the copy switch alone the location page is renamed and captioned in the same list position,
