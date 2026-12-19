@@ -1,8 +1,7 @@
 """Candidate serving (SERVING.md). The bundles are the scored bytes, every switch defaults off,
-the app-side path reproduces the scored held-out candidate predictions, with only the rule iii
-switch on every page renders the same elements as review-fixes (f6b2fc5) apart from the Data
-Diagnostics line that names the label rule, the copy switch retitles the location page only and the
-label switch renames Stuff+ and adds its method credit only.
+the app-side path reproduces the scored held-out candidate predictions, with every switch off each
+page of live main (2916c01) renders unchanged apart from listed additions, and each display switch
+changes only what SERVING.md says it changes.
 
 The held-out parity tests need the portal checkout (PORTAL_ROOT) with validation/app_model_improve
 from the corrected-count re-runs (portal commits 333e707 and 09e0277); they skip without it."""
@@ -32,7 +31,12 @@ PORTAL = Path(os.environ.get("PORTAL_ROOT", APP.parent))
 IMPROVE = PORTAL / "validation" / "app_model_improve"
 REVIEW_FIXES = "f6b2fc5"
 SCORED = {"whiff": "b2", "rv": "b"}  # held-out prediction column of each served candidate
-SWITCHES = (cm.MODEL_SWITCH, cm.COPY_SWITCH, cm.LABEL_SWITCH, pitch_model.RULE_III_SWITCH)
+SWITCHES = (cm.MODEL_SWITCH, cm.COPY_SWITCH, cm.LABEL_SWITCH, cm.BLANK_SWITCH, cm.DISPLAY_SWITCH,
+            pitch_model.RULE_III_SWITCH)
+LIVE_MAIN = "2916c01"  # the deployed app
+ADDED_PAGES = ["Data Diagnostics"]
+ADDED_COLUMNS = {"Stuff+ n", "xRV/100", "Pitch_shape_2", "Pitchtype_2", "Pitch_confidence_2", "Pitch_shape_ref",
+                 "xRV_100", "Stuff_plus_2", "xRV_100_2"}
 TOL = 1e-9
 SEED = 20261215
 RAW = APP / "data" / "raw" / "usd_baseball_TM_master_file.csv"
@@ -177,7 +181,7 @@ def test_trumedia_heldout_sample_reproduced_by_served_bundle(improve, trumedia, 
     assert np.abs(got - h[SCORED[part]].to_numpy()).max() < TOL
 
 
-# ── switch off: same rendered output as review-fixes; switch on: every page renders ─────
+# ── switch off: every live element as main shows it; each switch on: only its own change ─────
 def _render(app_dir: Path, data: Path, out: Path, **switches) -> dict:
     env = {k: v for k, v in os.environ.items() if k not in SWITCHES}
     env.update(switches)
@@ -211,27 +215,70 @@ def sample_csv(tmp_path_factory):
     return path
 
 
-def test_rule_iii_alone_renders_same_as_review_fixes(sample_csv, tmp_path, monkeypatch):
-    # Both copies run from the same path: widget ids hash the script path.
-    app = tmp_path / "app"
-    archive = subprocess.run(["git", "-C", str(APP), "archive", REVIEW_FIXES], capture_output=True)
+def _archive(rev: str, dest: Path) -> None:
+    archive = subprocess.run(["git", "-C", str(APP), "archive", rev], capture_output=True)
     if archive.returncode:
-        pytest.skip(f"{REVIEW_FIXES} not available to git archive")
+        pytest.skip(f"{rev} not available to git archive")
     with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-        tar.extractall(app, filter="data")
-    want = _render(app, sample_csv, tmp_path / "review_fixes.pkl")
+        tar.extractall(dest, filter="data")
+
+
+def _table(data: bytes) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+    """A rendered table's values and, when styled, its displayed strings."""
+    import pyarrow as pa
+    from streamlit.proto.Dataframe_pb2 import Dataframe
+    arrow = Dataframe.FromString(data).arrow_data
+    read = lambda b: pa.ipc.open_stream(b).read_all().to_pandas()  # noqa: E731
+    return read(arrow.data), (read(arrow.styler.display_values) if arrow.styler.display_values else None)
+
+
+def _shows_live(live: tuple, tip: tuple) -> bool:
+    """tip shows the live element unchanged: the same element, or the same table with added columns
+    only (each live column in the same order, with the same values and the same displayed strings)."""
+    if live[0] != tip[0]:
+        return False
+    if not live[0].endswith("Dataframe"):
+        return live[1] == tip[1]
+    (a, da), (b, db) = _table(live[1]), _table(tip[1])
+    cols = list(a.columns)
+    if [c for c in b.columns if c in cols] != cols or not set(b.columns) - set(cols) <= ADDED_COLUMNS:
+        return False
+    if not (a.index.equals(b.index) and b[cols].equals(a)) or (da is None) != (db is None):
+        return False
+    return da is None or db[cols].astype(str).equals(da[cols].astype(str))
+
+
+def _is_addition(page: str, element: tuple) -> bool:
+    if page != "Pitch Classification":
+        return False
+    if element[0].endswith("Markdown"):
+        return b"#### Slider and sweeper by batter hand" in element[1]
+    return element[0].endswith("Dataframe") and {"Swings", "Whiffs", "Whiff %"} <= set(_table(element[1])[0].columns)
+
+
+def test_switch_off_shows_every_live_element_as_main(sample_csv, tmp_path):
+    """Every switch off: each page of live main 2916c01 renders every element with the same values,
+    names and layout; what else shows is an addition listed in SERVING.md (the Data Diagnostics page,
+    added table columns, the slider and sweeper table)."""
+    app = tmp_path / "app"  # both copies run from the same path: widget ids hash the script path
+    _archive(LIVE_MAIN, app)
+    want = _render(app, sample_csv, tmp_path / "main.pkl")
     shutil.rmtree(app)
     shutil.copytree(APP, app, ignore=shutil.ignore_patterns(".git", "tests", "__pycache__", ".pytest_cache"))
-    got = _render(app, sample_csv, tmp_path / "candidate_rule_iii.pkl", **{pitch_model.RULE_III_SWITCH: "1"})
-    monkeypatch.setenv(pitch_model.RULE_III_SWITCH, "1")
-    note = monitoring.rule_note().encode()  # review-fixes lacks only this line: Data Diagnostics names the rule
-    assert list(got) == list(want)
+    got = _render(app, sample_csv, tmp_path / "candidate_off.pkl")
+    assert [page for page in got if page not in ADDED_PAGES] == list(want)
     for page in want:
-        assert not got[page]["exceptions"], page
-        assert got[page]["warnings"] == want[page]["warnings"], page
-        elements = _normalized(got[page]["elements"])
-        assert sum(note in data for _, data in elements) == (page == "Data Diagnostics"), page
-        assert [e for e in elements if note not in e[1]] == _normalized(want[page]["elements"]), page
+        assert not got[page]["exceptions"] and got[page]["warnings"] == want[page]["warnings"], page
+        tip, added = iter(got[page]["elements"]), []
+        for live in want[page]["elements"]:
+            for element in tip:
+                if _shows_live(live, element):
+                    break
+                added.append(element)
+            else:
+                pytest.fail(f"{page}: a live {live[0]} is missing or changed")
+        added += list(tip)
+        assert all(_is_addition(page, element) for element in added), page
 
 
 def test_diagnostics_names_the_label_rule(rendered_off, monkeypatch):
@@ -297,7 +344,36 @@ def test_label_switch_names_stuff_plus_and_credits_the_method(sample_csv, render
         text = b"".join(data for _, data in label[page]["elements"])
         assert not label[page]["exceptions"], page
         assert (cm.STUFF_CREDIT.encode() in text) == (page in credited), page
-        assert pitch_model.STUFF_LABEL.encode() not in text, page
-        if page not in credited:
+        assert b"TJStuff+" not in text and b"tj_stuff_plus" not in text, page
+        if page not in credited | {"Raw Data"}:
             assert _normalized(label[page]["elements"]) == _normalized(off[page]["elements"]), page
-    assert cm.STUFF_NAME in _metric_table(label).columns and pitch_model.STUFF_LABEL in _metric_table(off).columns
+    assert cm.STUFF_NAME in _metric_table(label).columns and "TJStuff+" in _metric_table(off).columns
+    raw = lambda r: _table([d for n, d in r["Raw Data"]["elements"] if n.endswith("Dataframe")][0])[0]  # noqa: E731
+    assert "Stuff_plus" in raw(label).columns and "tj_stuff_plus" in raw(off).columns
+
+
+def test_blank_switch_blanks_small_sample_means_only_when_on(sample_csv, rendered_off, tmp_path):
+    """The live app shows every Stuff+ and xRV/100 mean; with the small-sample switch a mean over
+    fewer than MIN_STUFF_N graded pitches is blanked, and nothing else in the table changes."""
+    off = _metric_table(rendered_off)
+    blank = _render(APP, sample_csv, tmp_path / "blank.pkl", **{cm.BLANK_SWITCH: "1"})
+    on = _metric_table(blank)
+    thin = off["Stuff+ n"].between(1, pitch_model.MIN_STUFF_N - 1)
+    assert thin.any() and off.loc[thin, ["TJStuff+", "xRV/100"]].notna().all().all()  # live: shown
+    assert on.loc[thin, ["TJStuff+", "xRV/100"]].isna().all().all()  # switch on: blanked
+    assert on.loc[~thin].equals(off.loc[~thin]) and on["Stuff+ n"].equals(off["Stuff+ n"])
+    for page in rendered_off:  # only the two tables that show those means change
+        if page not in ("Pitch Metric AVG Table", "Pitch Classification"):
+            assert _normalized(blank[page]["elements"]) == _normalized(rendered_off[page]["elements"]), page
+
+
+def test_review_display_switch_changes_its_layouts_only(sample_csv, rendered_off, tmp_path):
+    review = _render(APP, sample_csv, tmp_path / "review.pkl", **{cm.DISPLAY_SWITCH: "1"})
+    assert list(review) == list(rendered_off)
+    changed = {"Pitch Classification", "Stuff+ Over Time"}
+    for page in rendered_off:
+        assert not review[page]["exceptions"], page
+        same = _normalized(review[page]["elements"]) == _normalized(rendered_off[page]["elements"])
+        assert same != (page in changed), page
+    text = b"".join(d for _, d in review["Pitch Classification"]["elements"])
+    assert b"also graded as the second type" in text and b"Second type" in text

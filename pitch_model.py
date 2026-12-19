@@ -32,8 +32,6 @@ TM = {"velo": "Relspeed", "spin": "Spinrate", "axis": "Spinaxis", "ivb": "Induce
       "hb": "Horzbreak", "rel_h": "Relheight", "rel_s": "Relside", "ext": "Extension"}
 RAW = list(TM)
 MIN_STUFF_N = 30  # Stuff+ means over fewer pitches than this are not shown
-STUFF_LABEL = "Stuff+ vs pitch type"
-STUFF_TITLE = "Stuff+ (pitch shape, scaled within pitch type)"
 # Rule iii candidate (default off): added to each class's log-probability before the argmax that
 # picks the shown class. Off, the shown class is the plain argmax. The probabilities are the model's.
 RULE_III_SWITCH = "PITCHER_APP_RULE_III"

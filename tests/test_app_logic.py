@@ -31,20 +31,34 @@ def test_report_release_point_uses_trumedia_relx_convention():
     assert pr.release_in(pd.DataFrame({"Relheight": [5.5, 6.0], "Relside": [1.5, 1.5]})) == {"RelZ": 69.0, "RelX": -18.0}
 
 
-def test_report_table_hides_stuff_below_min_n():
+def _report_rows(monkeypatch, **switches) -> dict:
+    """compute_bottom_row_summary on MIN_STUFF_N fastballs and MIN_STUFF_N - 1 sliders."""
     import pitcher_reports as pr
+    for switch in (cm.BLANK_SWITCH, cm.DISPLAY_SWITCH):
+        monkeypatch.setenv(switch, switches.get(switch, "0"))
     n_big, n_small = pm.MIN_STUFF_N, pm.MIN_STUFF_N - 1
-    rows = n_big + n_small
     df = pd.DataFrame({"Pitchtype": ["fastball"] * n_big + ["slider"] * n_small, "Stuff_plus": 105.0,
                        "Delta_run_exp": 0.0, "Strike": True, "Comploc": True, "Swing": False, "Whiff": False,
                        "Inzone": True, "Relspeed": 90.0, "Extension": 6.0, "Horzapprangle": 1.0,
                        "Vertapprangle": -5.0, "Inducedvertbreak": 15.0, "Horzbreak": 8.0, "Relheight": 6.0,
-                       "Relside": 2.0}, index=range(rows))
+                       "Relside": 2.0}, index=range(n_big + n_small))
     labels, metrics, cells, _ = pr.compute_bottom_row_summary(df)
-    row = {lab: dict(zip(metrics, c)) for lab, c in zip(labels, cells)}
-    assert row["fastball"]["Stuff+ vs type"] == "105.0" and row["slider"]["Stuff+ vs type"] == "-"
-    assert row["fastball"]["Stuff+ n"] == str(n_big) and row["slider"]["Stuff+ n"] == str(n_small)
+    return {lab: dict(zip(metrics, c)) for lab, c in zip(labels, cells)}
+
+
+def test_report_table_hides_stuff_below_min_n_with_the_switches(monkeypatch):
+    row = _report_rows(monkeypatch, **{cm.BLANK_SWITCH: "1", cm.DISPLAY_SWITCH: "1"})
+    assert row["fastball"]["Stuff+"] == "105.0" and row["slider"]["Stuff+"] == "-"
+    assert row["fastball"]["Stuff+ n"] == str(pm.MIN_STUFF_N) and row["slider"]["Stuff+ n"] == str(pm.MIN_STUFF_N - 1)
     assert row["fastball"]["RelX"] == "-24.0" and row["fastball"]["RelZ"] == "72.0"
+
+
+def test_report_table_shows_every_live_value_with_the_switches_off(monkeypatch):
+    """As live main computes them: every Stuff+ mean, release point in feet as TrackMan reports it."""
+    row = _report_rows(monkeypatch)
+    assert row["fastball"]["Stuff+"] == row["slider"]["Stuff+"] == "105.0"
+    assert row["slider"]["Stuff+ n"] == str(pm.MIN_STUFF_N - 1)
+    assert row["fastball"]["RelX"] == "2.0" and row["fastball"]["RelZ"] == "6.0"
 
 
 @needs_sample

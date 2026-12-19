@@ -2,13 +2,17 @@
 
 Development candidates only (not validated for release): xWhiff b2 and plate-location b, fit
 and scored by baseball/src/portal/app_model_improve.py (corrected-count re-runs, portal commits
-333e707 and 09e0277), plus two proposed copy changes. SERVING.md is the serving contract. Every
-switch defaults off; off, the app runs the shipped models and the shipped page copy, and this
-module's models are never loaded.
+333e707 and 09e0277), plus proposed copy and display changes. SERVING.md is the serving contract.
+Every switch defaults off; off, the app shows every live page, value and name as main 2916c01
+does (with additions only), and this module's models are never loaded.
 
-    PITCHER_APP_CANDIDATE_MODELS=1   xWhiff% uses b2 and the location surface uses b
-    PITCHER_APP_RV_LOCATION_COPY=1   location page retitled with the model-association caption
-    PITCHER_APP_STUFF_LABEL=1        Stuff+ columns and titles read "Stuff+", with a method credit
+    PITCHER_APP_CANDIDATE_MODELS=1    xWhiff% uses b2 and the location surface uses b
+    PITCHER_APP_RV_LOCATION_COPY=1    location page retitled with the model-association caption
+    PITCHER_APP_STUFF_LABEL=1         the Stuff+ grade is named "Stuff+", with a method credit
+    PITCHER_APP_SMALL_SAMPLE_BLANK=1  Stuff+ and xRV/100 means over fewer than 30 pitches blanked
+    PITCHER_APP_REVIEW_DISPLAY=1      review-fixes layouts of the Pitch Classification caption and
+                                      flagged table, Stuff+ Over Time and the report release point
+(PITCHER_APP_RULE_III lives in pitch_model.)
 """
 from __future__ import annotations
 
@@ -24,6 +28,8 @@ MODELS = Path(__file__).resolve().parent / "models"
 MODEL_SWITCH = "PITCHER_APP_CANDIDATE_MODELS"
 COPY_SWITCH = "PITCHER_APP_RV_LOCATION_COPY"
 LABEL_SWITCH = "PITCHER_APP_STUFF_LABEL"
+BLANK_SWITCH = "PITCHER_APP_SMALL_SAMPLE_BLANK"
+DISPLAY_SWITCH = "PITCHER_APP_REVIEW_DISPLAY"
 
 # part: (file, sha256, spec), byte-identical to validation/app_model_improve/<part>/candidate.joblib
 BUNDLES = {
@@ -46,8 +52,11 @@ LOCATION_CAPTION = (
     "this pitch's typical shape. This is a model association, not validated, and it does not show "
     "that aiming at a spot changes results."
 )
-# "TJStuff+" names Thomas Nestico's MLB model; this app's Stuff+ only follows its method.
+# "TJStuff+" names Thomas Nestico's MLB model; this app's Stuff+ only follows its method. The live
+# app's names for the grade, by where they show; the label switch replaces each with STUFF_NAME.
 STUFF_NAME = "Stuff+"
+LIVE_STUFF_NAMES = {"table": "TJStuff+", "colorbar": "TJ Stuff+", "classification": "Stuff_plus",
+                    "raw": "tj_stuff_plus"}
 STUFF_CREDIT = (
     "Stuff+ follows the method of Thomas Nestico's tjStuff+ (github.com/tnestico/tjstuff_plus), an MLB "
     "model of a pitch's expected run value from its physical characteristics. This version is trained "
@@ -57,6 +66,14 @@ STUFF_CREDIT = (
 
 def enabled(switch: str = MODEL_SWITCH) -> bool:
     return os.environ.get(switch, "").strip() == "1"
+
+
+def stuff_names() -> dict:
+    """The grade's display names: the live app's, or STUFF_NAME under the label switch (the Raw Data
+    column then keeps the frame's own name, Stuff_plus)."""
+    if not enabled(LABEL_SWITCH):
+        return dict(LIVE_STUFF_NAMES)
+    return {k: "Stuff_plus" if k == "raw" else STUFF_NAME for k in LIVE_STUFF_NAMES}
 
 
 def load(part: str) -> dict:
