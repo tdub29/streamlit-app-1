@@ -272,10 +272,13 @@ Everything in this section was run at `8c273c1`, the last commit that changes co
 tests; the commits after it change only this file.
 
 Test suite: `python -m pytest tests -q` in the pinned venv (`baseball/.venv`) with `PORTAL_ROOT` at
-the portal checkout (`baseball/`, branch `unreviewed/pitch-models-review-1207` at `7cd9484`) and no
-BLAS thread cap: `47 passed, 49 warnings in 202.44s (0:03:22)`. The stored-fixture tests compare
-exactly, and a thread cap such as `OMP_NUM_THREADS=4` moves the classifier's probabilities in the
-last bits and fails them. What the suite checks:
+the portal checkout (`baseball/`, branch `unreviewed/pitch-models-review-1207`, at `d7df0cd` when
+these ran) and no BLAS thread cap: `47 passed, 49 warnings in 202.44s (0:03:22)`. Every portal file
+the suite and the scripts below read (`validation/app_model_improve/`, `validation/xwhiff/`,
+`src/portal/` modules other than the new `location_plus.py` and `pitching_plus.py`) is unchanged
+since `7cd9484`, where the drift reference was built. The stored-fixture tests compare exactly, and
+a thread cap such as `OMP_NUM_THREADS=4` moves the classifier's probabilities in the last bits and
+fails them. What the suite checks:
 
 - `test_candidate_serving.py`: every switch defaults off; each bundle is the scored file (sha256 and
   `MANIFEST.sha256`); every held-out TrackMan row of both candidates (2,657 b2 swings, 6,249 b
