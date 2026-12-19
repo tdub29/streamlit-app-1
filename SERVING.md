@@ -327,11 +327,14 @@ Everything in this section was run at `d6d74e1`, the last commit that changes co
 tests; the commits after it change only this file and `README.md`.
 
 Test suite: `python -m pytest tests -q` in the pinned venv (`baseball/.venv`) with `PORTAL_ROOT` at
-the portal checkout (`baseball/`, branch `unreviewed/pitch-models-review-1207`, at `d7df0cd` when
-these ran) and no BLAS thread cap: `50 passed, 48 warnings in 196.31s (0:03:16)`. Every portal file
-the suite and the scripts below read (`validation/app_model_improve/`, `validation/xwhiff/`,
-`src/portal/` modules other than the new `location_plus.py` and `pitching_plus.py`) is unchanged
-since `7cd9484`, where the drift reference was built. The stored-fixture tests compare exactly, and
+the portal checkout (`baseball/`, branch `unreviewed/pitch-models-review-1207`) and no BLAS thread
+cap: `50 passed, 48 warnings in 196.31s (0:03:16)`. The checkout was at `c53a4c9` for the suite and
+moved to `11cd468` while the scripts below ran. Since `7cd9484`, where the drift reference was built,
+its commits change only `docs/`, `tests/`, `scripts/check_review_prompt_numbers.py`,
+`validation/location_pitching_plus/` and the new `src/portal/location_plus.py` and
+`pitching_plus.py`, so every portal file the suite and the scripts read
+(`validation/app_model_improve/`, `validation/xwhiff/`, the other `src/portal/` modules) is the
+same as at `7cd9484`. The stored-fixture tests compare exactly, and
 a thread cap such as `OMP_NUM_THREADS=4` moves the classifier's probabilities in the last bits and
 fails them. What the suite checks:
 
