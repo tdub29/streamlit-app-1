@@ -45,6 +45,7 @@ So much of this repo is thanks to the great work of Thomas Nestico, Kyle Bland, 
 - **Whiff model**: `models/whiff_model_grouped_training.joblib` (xWhiff).
 - **Run value model**: `models/rv_with_plateloc.joblib` (Ideal Pitch Locations).
 - **Training-data reference**: `models/reference_profile.json`, aggregates only, written by `scripts/build_reference.py` from the models' training data. The Data Diagnostics page and `python scripts/check_drift.py <TrackMan CSV>` compare a file with it (CLI exit 1 on an alert, 2 on an unreadable file or missing columns).
+- **Serving switches**: `PITCHER_APP_CANDIDATE_MODELS`, `PITCHER_APP_RV_LOCATION_COPY`, `PITCHER_APP_STUFF_LABEL` and `PITCHER_APP_RULE_III`, all off unless set to `1`. `SERVING.md` says what each changes, the candidate bundles and their development evidence, and how serving is checked.
 - **Tests**: `python -m pytest tests -q` runs every page headless on real, single-pitch, missing-column, empty and unknown-pitcher files, checks the model outputs on the bundled TrackMan file against stored fixtures, the model files under the pinned scikit-learn, the copied feature code against a vendored reference, and the drift checks and CLI.
 - **Supporting assets**: static images used in reports live in `assets/`.
 

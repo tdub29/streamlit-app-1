@@ -1,34 +1,55 @@
-# Serving contract: proposed xWhiff b2 and plate-location b
+# Serving contract: candidate models and switches
 
-Both models are **proposed replacements, not validated for release**. The live app keeps the shipped
-xWhiff (`whiff_model_grouped_training.joblib`) and the shipped location model
-(`rv_with_plateloc.joblib`); by the owner decision of 2026-12-14 no live page, column or model output
-is removed, hidden or disabled. A candidate reaches the live app only after an independent review,
-the confirmation window named in its pre-fit record, and Trevor's explicit yes.
+Everything behind these switches is **proposed, not validated for release**: xWhiff b2,
+plate-location b, two copy changes and classifier rule iii. The live app (main `2916c01`) keeps the
+shipped xWhiff (`whiff_model_grouped_training.joblib`), the shipped location model
+(`rv_with_plateloc.joblib`) and argmax pitch labels; by the owner decision of 2026-12-14 no live
+page, column or model output is removed, hidden or disabled. A candidate reaches the live app only
+after an independent review, the confirmation window named in its pre-fit record, and Trevor's
+explicit yes.
 
-This file states how the app serves each candidate so that it reproduces the predictions that were
-scored. Fit and scoring code: `baseball/src/portal/app_model_improve.py` (`fit_candidate`,
-`trackman_predictors`, `aligned_rows`). Records:
-`.agents/model-records/baseball/xwhiff/2026-12-14-improvement-prefit.md` and
-`.agents/model-records/baseball/plate-location-rv/2026-12-14-improvement-prefit.md`.
+This file states what each switch changes and how the app serves each candidate model so that it
+reproduces the predictions that were scored. Fit and scoring code:
+`baseball/src/portal/app_model_improve.py` (`fit_candidate`, `trackman_predictors`, `aligned_rows`).
+Records: `.agents/model-records/baseball/xwhiff/2026-12-14-improvement-prefit.md`,
+`.agents/model-records/baseball/plate-location-rv/2026-12-14-improvement-prefit.md` and the
+count-parse amendment `.agents/model-records/baseball/2026-12-18-count-parse-correction-results.md`.
 
 ## Switches
 
 | Environment variable | Default | Effect when `1` |
 |---|---|---|
-| `PITCHER_APP_CANDIDATE_MODELS` | off | The xWhiff% column uses b2; the location surface uses b. |
-| `PITCHER_APP_RV_LOCATION_COPY` | off | The location page is retitled and captioned (see below). Independent of the model switch. |
-| `PITCHER_APP_STUFF_LABEL` | off | Stuff+ is named "Stuff+" and its pages carry a method credit to tjStuff+ (see below). Copy only. |
-| `PITCHER_APP_RULE_III` | off | The shown pitch class is rule iii's (decision offsets) instead of the argmax (see below). Not part of the proposed ship. |
+| `PITCHER_APP_CANDIDATE_MODELS` | off | The xWhiff% column uses b2; the location surface uses b; the drift monitor adds the candidates' count, platoon and location inputs. |
+| `PITCHER_APP_RV_LOCATION_COPY` | off | "Ideal Pitch Locations" is retitled "Predicted run value by location" with a caption. Copy only. |
+| `PITCHER_APP_STUFF_LABEL` | off | Stuff+ is named "Stuff+" and its four pages carry a method credit to tjStuff+. Copy only. |
+| `PITCHER_APP_RULE_III` | off | The shown pitch class is rule iii's (decision offsets) instead of the argmax. Not part of the proposed ship. |
 
-Any value other than `1` (including unset) is off. With `PITCHER_APP_RULE_III=1` and every other
-switch off the app renders the same output as review-fixes `f6b2fc5` on every page
-(`test_rule_iii_alone_renders_same_as_review_fixes`). With every switch off the pitch labels are the
-live app's argmax and every model output on the bundled TrackMan file equals live main `2916c01`'s
-(`test_switch_off_outputs_equal_2916c01`).
-`candidate_models.py` holds the loaders and feature code; `streamlit_app.py` calls it only behind
-the switches. On Streamlit Community Cloud a root-level secret of the same name is exposed as an
-environment variable.
+Any value other than `1` (including unset) is off. `PITCHER_APP_DATA` (another TrackMan file) is a
+data path, not a switch. `candidate_models.py` holds the switch names, loaders and candidate feature
+code, `pitch_model.decide` reads the rule iii switch, and `streamlit_app.py` and `monitoring.py`
+call the candidate code only behind the switches. On Streamlit Community Cloud a root-level secret
+of the same name is exposed as an environment variable. The model and rule iii switches act inside
+cached functions (`load_models`, `build_frame`), so a change to either needs an app restart.
+
+- With `PITCHER_APP_RULE_III=1` and every other switch off the app serves review-fixes `f6b2fc5`
+  byte for byte (frame and page renders; see Checks).
+- With every switch off the pitch labels are the live app's argmax, and every model output on the
+  bundled TrackMan file equals live main `2916c01`'s.
+
+**Proposed ship.** Merge this branch and set `PITCHER_APP_CANDIDATE_MODELS=1`,
+`PITCHER_APP_RV_LOCATION_COPY=1` and `PITCHER_APP_STUFF_LABEL=1`; leave `PITCHER_APP_RULE_III`
+unset. Unsetting a switch returns its part to the switch-off state.
+
+**What also ships with every switch off** (review-fixes over live main `2916c01`, not behind a
+switch): the Data Diagnostics page and `scripts/check_drift.py` (the drift monitor); Stuff+ named
+"Stuff+ vs pitch type" in tables and titles and "Stuff+ (pitch shape, scaled within pitch type)" on
+axes instead of "TJStuff+"; "Stuff+ n" and "xRV/100" columns; on the Pitch Classification page the
+flagged pitches graded as their second type and a slider and sweeper split by batter hand; Stuff+
+Over Time points labelled with their pitch counts; five scikit-learn pickles re-saved under 1.8.0
+with identical predictions. One of these hides a live value: in the Pitch Metric AVG Table and the
+Pitch Classification tables a Stuff+ or xRV/100 mean over fewer than 30 graded pitches shows "-",
+where live main shows the mean (Stuff+ Over Time still draws it, hollow). That predates the
+2026-12-14 owner decision and is left as review-fixes has it, for the owner to rule on.
 
 ## Bundles
 
@@ -51,10 +72,26 @@ model switch on, a refused bundle stops the app at load instead of serving a dif
 Runtime pins match the scoring venv: lightgbm 4.6.0, scikit-learn 1.8.0, pandas 3.0.2, numpy 2.4.4,
 joblib 1.5.3.
 
-Development evidence (held-out 2025 TruMedia, `scores.json`, `trumedia_all`): b2 lowers log loss per
-swing by 0.0221 [0.0167, 0.0279] against the shipped xWhiff, calibration slope 1.12 [0.99, 1.26]. b
-has R2 0.0273 [0.0228, 0.0319] against the shipped model's 0.0028 [-0.0018, 0.0070], calibration
-slope 1.12 [1.05, 1.19] (the interval excludes 1: predictions are slightly too compressed).
+## Development evidence (corrected 2025 counts)
+
+Development evidence only: every number comes from the held-out 2025 rows of the corrected-count
+re-runs (portal `333e707` for b2, `09e0277` for b; `scores.json`, `heldout_development`). No 2026 TrackMan or TruMedia row exists yet, so no confirmation window has
+run, and the scorer marks both candidates "development candidate, not release eligible". Gains are
+the shipped model's loss minus the candidate's (positive favors the candidate), with 95%
+pitcher-bootstrap intervals. The TruMedia rows take `is_fastball` from the TruMedia pitch type, so
+these numbers do not depend on the app's classifier or on rule iii.
+
+| Candidate, held-out 2025 TruMedia | Rows | Gain over the shipped model | Calibration slope |
+|---|---|---|---|
+| b2, all pitchers | 10,739 swings, 227 pitchers | +0.0217 [0.0163, 0.0272] log loss per swing | 1.126 [1.015, 1.252] |
+| b2, proven new | 1,456 swings, 41 pitchers | +0.0275 [0.0178, 0.0405] log loss per swing | |
+| b, all pitchers | 24,586 pitches, 228 pitchers | +0.00120 [0.00103, 0.00139] runs^2 per pitch | 1.153 [1.097, 1.215] |
+| b, proven new | 3,470 pitches, 41 pitchers | +0.00131 [0.00102, 0.00159] runs^2 per pitch | |
+
+Both all-pitcher calibration slopes exclude 1: the predictions are slightly too compressed. b's R2
+is 0.0331 [0.0289, 0.0373] against the shipped model's 0.0077 [0.0032, 0.0117]. The upper bound of
+b's all-pitcher interval is 0.0013949 in `scores.json`, which rounds to 0.00139 (0.00140 in the
+count-parse summary comes from rounding 0.001395 a second time).
 
 ## Inputs
 
@@ -189,37 +226,9 @@ Rule iii is an open owner decision and not part of the proposed ship, so it sits
   were scored on rule iii labels. b2 reads the label only through `is_fastball` (the fastball
   reference does not move), so with rule iii off b2 differs from its scored prediction on 33 of the
   2,657 held-out TrackMan swings (largest difference 0.144), each a pitch whose shown shape's
-  fastball flag differs between the two rules. The TruMedia evidence below does not use the app
+  fastball flag differs between the two rules. The TruMedia evidence above does not use the app
   classifier (its `is_fastball` comes from the TruMedia pitch type). b reads no label.
 
-## Checks
-
-`tests/test_candidate_serving.py`, in the pinned venv with `PORTAL_ROOT` set to the portal checkout:
-
-- Every held-out TrackMan row of both candidates (2,657 b2 swings, 6,249 b pitches), rebuilt from the
-  raw TrackMan files through the app's own classifier, `stuff_features` and `candidate_models` with
-  rule iii on, reproduces the scored prediction; tolerance 1e-9 (observed maximum difference 0). With
-  rule iii off, b2 moves only on pitches whose fastball flag differs between the two rules.
-- A fixed sample of 2,000 held-out TruMedia rows per candidate, built by the scorer's own TruMedia
-  loader, reproduces the scored prediction through the app bundle and `candidate_models.predict`.
-- With rule iii alone on every page renders the same elements as review-fixes `f6b2fc5` (serialized
-  protos; only the random pandas Styler id of a styled table is blanked). With every switch off, every
-  model output on the bundled file equals `2916c01`'s (`tests/test_model_outputs.py`).
-- With the model switch on every page still renders, the xWhiff% column changes and the location
-  surface changes.
-- With the copy switch alone the location page is renamed and captioned in the same list position,
-  its controls and surface are unchanged, and every other page renders as with both switches off.
-- With the label switch alone every page is kept, the four Stuff+ pages carry the credit, "Stuff+ vs
-  pitch type" appears on no page, the metric table's column reads "Stuff+", and every other page
-  renders as with the switch off.
-
-The held-out frame is the union of both TrackMan master files to 2025-11-20; the app loads one file
-with no date cut. Frame-dependent inputs (classifier shapes, fastball references) are computed over
-the loaded file in the app, as they are for the shipped models; parity is proven on the scorer's
-frame. Measured on the app's own file (pitcher-app master only), which holds 1,046 of the 2,657 b2
-rows and 2,499 of the 6,249 b rows: b matches on all 2,499 (it has no frame-dependent input); b2
-matches exactly on 921 and differs on 125 (largest difference 0.103, 99th percentile 0.041), from
-the fastball reference and per-pitcher shape split over a different set of pitches.
 ## Drift monitor (candidate inputs)
 
 With `PITCHER_APP_CANDIDATE_MODELS=1` the Data Diagnostics page and `scripts/check_drift.py` add a
@@ -251,5 +260,55 @@ On the bundled TrackMan file (8,523 pitches) with the switch on: `PX` share outs
 PSI 0.037; `PZ` 0.078 (warn), PSI 0.058; `same_side` PSI 0.443, `balls` 0.648, `strikes` 0.742
 (alert); every count and platoon value is in range. The bundled file is mostly bullpen and practice
 pitches (PitchCall "Undefined" on 67%), with 82% of pitches at 0 balls against 44% in the reference
-and 82% same-side (of pitches with both hands known) against 52%, so the count and platoon inputs the candidates condition on are
-largely placeholders there. That is what the alerts report.
+and 82% same-side (of pitches with both hands known) against 52%, so the count and platoon inputs
+the candidates condition on are largely placeholders there. That is what the alerts report.
+
+## Checks
+
+Tests (`python -m pytest tests -q` in the pinned venv, `PORTAL_ROOT` set to the portal checkout at
+`7cd9484`; the stored-fixture tests are exact, so run them without a BLAS thread cap such as
+`OMP_NUM_THREADS`, which moves classifier probabilities in the last bits):
+
+- `test_candidate_serving.py`: every switch defaults off; each bundle is the scored file (sha256 and
+  `MANIFEST.sha256`); every held-out TrackMan row of both candidates (2,657 b2 swings, 6,249 b
+  pitches), rebuilt from the raw TrackMan files through the app's own classifier, `stuff_features`
+  and `candidate_models` with rule iii on, reproduces the scored prediction (tolerance 1e-9,
+  observed difference 0), and with rule iii off b2 moves only on pitches whose fastball flag differs
+  between the two rules; a fixed sample of 2,000 held-out TruMedia rows per candidate reproduces the
+  scored prediction through the app bundle; with rule iii alone on every page of a 600-row sample
+  renders the same elements as review-fixes `f6b2fc5` (serialized protos; the random pandas Styler
+  id is blanked); with the model switch on every page renders and the xWhiff% column and the
+  location surface change; the copy switch renames and captions the location page only; the label
+  switch renames Stuff+ and adds the credit on its four pages only.
+- `test_model_outputs.py`: with every switch off every model output on the bundled file equals the
+  `2916c01` fixture; with rule iii on every change is the decision rule.
+- `test_app_logic.py`: the second-label grading and the cutter-primary case under both rules; the
+  candidate input checks run only with the candidate models, at the stated thresholds, in the app and
+  the CLI; the reference file holds aggregates only.
+
+Independent re-run of the earlier verifier's method (scripts outside the repo), at `9511ba1`:
+
+- Frame identity on the scorer's TrackMan frame (both master files to 2025-11-20, 19,828 pitches,
+  225 columns): with rule iii alone on, `build_frame` equals `f6b2fc5`'s exactly on every row and
+  column. With every switch off it differs only in label-dependent columns (class on 1,541 pitches,
+  shape on 2,405, Stuff+ on 1,586, xWhiff and xRV/100 on 539, runner-up columns on 3,540, flag on
+  111); the Stuff+ fastball reference shape is identical. The model switch changes only the xWhiff
+  column, under either rule.
+- Page renders on the bundled file, 12 pages for All Pitchers and one pitcher (24 renders) from the
+  same path: with rule iii alone on, 24 of 24 identical to `f6b2fc5`; with every switch off all 24
+  differ (the labels); the proposed ship (model, copy and label switches) and all four switches on
+  render all 12 pages with no exception and no warning that `f6b2fc5` lacks.
+- Switch-on parity on the same frame: model and rule iii on, b2 equals the scored prediction on all
+  2,657 held-out swings and b on all 6,249 held-out pitches (difference 0). Proposed ship (rule iii
+  off): b equal on all 6,249; b2 differs on 33 of 2,657 (largest 0.144), the rule iii interaction
+  above. The shipped xWhiff behaves the same way: equal to its scored values with rule iii on, 33
+  swings differ (largest 0.016) with it off.
+
+The held-out frame is the union of both TrackMan master files to 2025-11-20; the app loads one file
+with no date cut. Frame-dependent inputs (classifier shapes, fastball references) are computed over
+the loaded file in the app, as they are for the shipped models; parity is proven on the scorer's
+frame. On the app's own file (pitcher-app master only), which holds 1,046 of the 2,657 b2 rows and
+2,499 of the 6,249 b rows, b matches on all 2,499 (it has no frame-dependent input). b2 matches on
+921 and differs on 125 with rule iii on (largest 0.103, 99th percentile 0.041), and matches on 907
+and differs on 139 with it off (largest 0.144, 99th percentile 0.094), from the fastball reference
+and per-pitcher shape split over a different set of pitches.
