@@ -220,5 +220,36 @@ frame. Measured on the app's own file (pitcher-app master only), which holds 1,0
 rows and 2,499 of the 6,249 b rows: b matches on all 2,499 (it has no frame-dependent input); b2
 matches exactly on 921 and differs on 125 (largest difference 0.103, 99th percentile 0.041), from
 the fastball reference and per-pitcher shape split over a different set of pitches.
-The Data Diagnostics page monitors the shipped models' inputs only; it does not cover count,
-platoon or plate location.
+## Drift monitor (candidate inputs)
+
+With `PITCHER_APP_CANDIDATE_MODELS=1` the Data Diagnostics page and `scripts/check_drift.py` add a
+"Candidate input" group for the candidates' inputs beyond pitch physics
+(`candidate_models.CONTEXT_INPUTS`): `balls`, `strikes` and `same_side` (b2 and b), `PX` and `PZ`
+(b). The loaded side is `candidate_models.context_inputs`, the function that builds the served
+inputs, over every pitch of the loaded file with a finite value. The physics inputs both candidates
+share with Stuff+ are already in the "Stuff+ input" group. Switch off, the group and its caption
+line are absent and the page is unchanged.
+
+Reference and method are the existing monitor's: aggregates only in `models/reference_profile.json`
+(`candidates`, written by `scripts/build_reference.py --add-only`), from the same 2025 TruMedia
+export as the Stuff+ scale reference (`portal.stuff_velo.load` at portal `7cd9484`, which reads the
+corrected count parse: 24,851 pitches, 228 pitchers), built as `app_model_improve` served them to
+the candidates (`PX` is minus the LHP-mirrored TruMedia `PX`; platoon from batter and pitcher hand).
+These are not the candidates' training rows (the 2021 to mid-2024 training file). The Stuff+ block
+of the same file predates the count and key fixes (17,031 rows) and is left as is, since rebuilding
+it changes the served page. The reference drops waste pitches (|PX| over 2.5 ft, PZ outside 0 to
+5 ft), so wild pitches in a TrackMan file count as outside its range.
+
+| Check, per input | Warn above | Alert above | Reference value |
+|---|---|---|---|
+| Share outside the reference's 1st to 99th percentile | 0.05 | 0.10 | its own share: 0.02 for `PX` and `PZ`, 0 for `balls`, `strikes`, `same_side` |
+| PSI over the reference's decile edges (distinct edges only: 3 for a count, 2 for `same_side`) | 0.10 | 0.25 | 0 |
+
+A check on fewer than 200 pitches shows its n and no status, as every other check.
+
+On the bundled TrackMan file (8,523 pitches) with the switch on: `PX` share outside 0.066 (warn),
+PSI 0.037; `PZ` 0.078 (warn), PSI 0.058; `same_side` PSI 0.443, `balls` 0.648, `strikes` 0.742
+(alert); every count and platoon value is in range. The bundled file is mostly bullpen and practice
+pitches (PitchCall "Undefined" on 67%), with 82% of pitches at 0 balls against 44% in the reference
+and 82% same-side (of pitches with both hands known) against 52%, so the count and platoon inputs the candidates condition on are
+largely placeholders there. That is what the alerts report.

@@ -1343,10 +1343,15 @@ def display_diagnostics():
     c, s = ref["classifier"], ref["stuff"]
     t = diagnostics(DATA_PATH)
     st.write(f"### Loaded file vs training data: {monitoring.overall(t)}")
+    cand = ""
+    if candidate_models.enabled():  # the candidates' count, platoon and location inputs; SERVING.md
+        r = ref["candidates"]
+        cand = (f" Candidate inputs ({', '.join(candidate_models.CONTEXT_INPUTS)}): {r['n_pitches']:,} pitches, "
+                f"{r['n_pitchers']} pitchers of the same 2025 TruMedia export, count parse corrected.")
     st.caption(f"Loaded file: {len(df):,} pitches, {df['Pitcherabbrevname'].nunique()} pitchers. "
                f"Classifier training: {c['n_pitches']:,} tagged pitches, {c['n_pitchers']} pitchers, "
                f"{c['dates'][0]} to {c['dates'][1]}, team codes {', '.join(c['teams'])}. "
-               f"Stuff+ scale reference: {s['n_pitches']:,} pitches, {s['n_pitchers']} pitchers.")
+               f"Stuff+ scale reference: {s['n_pitches']:,} pitches, {s['n_pitchers']} pitchers.{cand}")
     if t.empty:
         st.info(f"No checks ran: the file lacks {', '.join(monitoring.missing_columns(monitoring.read_trackman(DATA_PATH))) or 'scoreable pitches'}.")
         return

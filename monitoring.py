@@ -1,8 +1,11 @@
-"""Compare a TrackMan file with the data the pitch classifier and Stuff+ were trained on.
+"""Compare a TrackMan file with the data the pitch classifier and Stuff+ were trained on, and with
+the candidate models switched on (PITCHER_APP_CANDIDATE_MODELS) their count, platoon and plate
+location inputs.
 
 The reference (models/reference_profile.json) holds aggregates only: per-input quantiles and
 decile bins, the training class mix, low-confidence and AutoPitchType disagreement rates (under
-rule iii at the top level, under the live argmax rule in classifier.argmax) and team codes.
+rule iii at the top level, under the live argmax rule in classifier.argmax), team codes, and for
+the candidates' extra inputs the same profiles plus each input's own share outside its p1 to p99.
 scripts/build_reference.py writes it; the app's Data Diagnostics page and scripts/check_drift.py
 read it through run_checks().
 """
@@ -14,6 +17,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import candidate_models
 import pitch_model
 
 REFERENCE = Path(__file__).resolve().parent / "models" / "reference_profile.json"
@@ -144,6 +148,20 @@ def run_checks(df: pd.DataFrame, models: dict, ref: dict) -> pd.DataFrame:
             if len(v):
                 add("Stuff+ output", f"{k} Stuff+ mean (SD)", f"{v.mean():.1f} ({v.std():.1f})", "100.0 (10.0)",
                     len(v), int(pid[v.index].nunique()), "-")
+
+    if {"whiff_b2", "rv_b"} & set(models):  # candidates on: their inputs beyond physics (SERVING.md)
+        cx, cref2 = candidate_models.context_inputs(df), ref["candidates"]["inputs"]
+        for c in candidate_models.CONTEXT_INPUTS:
+            ok = np.isfinite(cx[c].to_numpy(float))
+            n3, r = int(ok.sum()), cref2[c]
+            if n3:
+                x, p3 = cx.loc[ok, c].to_numpy(float), int(pid[ok].nunique())
+                users = ", ".join(spec for part, (_, _, spec) in candidate_models.BUNDLES.items()
+                                  if c in candidate_models.FEATURES[part])
+                add("Candidate input", f"{c} ({users}): share outside training p1 to p99", outside_share(r, x),
+                    r["outside_share"], n3, p3, status(outside_share(r, x), RANGE_WARN, RANGE_ALERT, n3))
+                add("Candidate input", f"{c} ({users}): PSI", psi(r, x), 0.0, n3, p3,
+                    status(psi(r, x), PSI_WARN, PSI_ALERT, n3))
 
     if "Pitcherteam" in df.columns:
         team = df["Pitcherteam"].astype(str)

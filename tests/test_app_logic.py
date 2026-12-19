@@ -8,6 +8,8 @@ import pytest
 
 import golden
 
+import candidate_models as cm  # noqa: E402  (golden puts the app on sys.path)
+
 pm = golden.pitch_model
 needs_sample = pytest.mark.skipif(not golden.RAW.exists(), reason="TrackMan sample not present")
 
@@ -112,7 +114,36 @@ def test_reference_file_holds_aggregates_only():
         assert 0 < rates["auto_disagree"] < 1
     assert c["teams"] and c["argmax"]["class_mix"] != c["class_mix"]
     assert all(set(v) == {"n", "quantiles", "edges", "share"} for v in c["inputs"].values())
+    cand = ref["candidates"]  # candidate inputs beyond physics, on the Stuff+ scale reference export
+    assert list(cand["inputs"]) == sorted(cm.CONTEXT_INPUTS) and cand["n_pitches"] > 20_000
+    assert all(set(v) == {"n", "quantiles", "edges", "share", "outside_share"} for v in cand["inputs"].values())
+    assert [cand["inputs"][k]["quantiles"]["99"] for k in ("balls", "strikes", "same_side")] == [3, 2, 1]
     assert "PitchUID" not in json.dumps(ref) and len(json.dumps(ref)) < 100_000
+
+
+@needs_sample
+def test_candidate_input_checks_run_only_with_the_candidates():
+    """The Candidate input group: two checks per input in CONTEXT_INPUTS, the same thresholds as
+    every input check, and absent unless the candidate models are loaded (the model switch)."""
+    import monitoring as mon
+    df = golden.load_sample()
+    models = {"classifier": golden.load(pm.CLASSIFIER_FILE), "stuff": golden.load(pm.STUFF_FILE)}
+    ref = mon.load_reference()
+    shipped = mon.run_checks(df, models, ref)
+    assert not shipped["Group"].eq("Candidate input").any()
+    with_candidates = mon.run_checks(df, models | {"whiff_b2": cm.load("whiff"), "rv_b": cm.load("rv")}, ref)
+    pd.testing.assert_frame_equal(with_candidates[~with_candidates["Group"].eq("Candidate input")].reset_index(drop=True),
+                                  shipped)
+    t = with_candidates[with_candidates["Group"].eq("Candidate input")]
+    assert len(t) == 2 * len(cm.CONTEXT_INPUTS) and t["Check"].str.startswith("balls (b2, b): ").sum() == 2
+    assert t["Check"].str.startswith("PX (b): ").sum() == 2 and t["Status"].isin(["ok", "warn", "alert"]).all()
+    x = cm.context_inputs(df)
+    for _, row in t.iterrows():
+        c = row["Check"].split(" ")[0]
+        r, v = ref["candidates"]["inputs"][c], x[c].dropna().to_numpy(float)
+        value = mon.psi(r, v) if row["Check"].endswith("PSI") else mon.outside_share(r, v)
+        bars = (mon.PSI_WARN, mon.PSI_ALERT) if row["Check"].endswith("PSI") else (mon.RANGE_WARN, mon.RANGE_ALERT)
+        assert row["Loaded"] == value and row["Pitches"] == len(v) and row["Status"] == mon.status(value, *bars, len(v))
 
 
 @needs_sample
@@ -131,3 +162,15 @@ def test_cli_exit_codes(tmp_path):
     t = pd.DataFrame(json.loads(out.read_text()))
     team = t[t["Check"].eq("share of pitches from team codes not in training")]
     assert team["Status"].tolist() == ["alert"] and team["Loaded"].tolist() == [1.0]
+    assert not t["Group"].eq("Candidate input").any()
+
+
+@needs_sample
+def test_cli_checks_candidate_inputs_with_the_model_switch(tmp_path, monkeypatch):
+    from scripts import check_drift
+    sample = pd.read_csv(golden.RAW, low_memory=False).head(1000)
+    (tmp_path / "s.csv").write_text(sample.to_csv(index=False))
+    monkeypatch.setenv(cm.MODEL_SWITCH, "1")
+    check_drift.main([str(tmp_path / "s.csv"), "--json", str(tmp_path / "t.json")])
+    t = pd.DataFrame(json.loads((tmp_path / "t.json").read_text()))
+    assert t["Group"].eq("Candidate input").sum() == 2 * len(cm.CONTEXT_INPUTS)

@@ -4,21 +4,24 @@ Needs the portal checkout (tdub29/portal-app) and its gitignored TrackMan and Tr
 exports: the classifier's training rows come from portal.pitch_classifier.prepare(load_trackman()),
 the Stuff+ scale reference rows from portal.stuff_velo.load(). The classifier's predicted class mix,
 low-confidence and AutoPitchType rates are stored under rule iii at the top level and under the
-live argmax rule in classifier.argmax (pitch_model.decide, SERVING.md).
+live argmax rule in classifier.argmax (pitch_model.decide, SERVING.md). The candidates block profiles
+the candidate models' inputs beyond physics (candidate_models.CONTEXT_INPUTS) on the same Stuff+
+scale reference export, built as the candidates were scored on it.
 
     python scripts/build_reference.py --portal ..
     python scripts/build_reference.py --portal .. --add-only   # add the blocks below, keep the rest
 
---add-only keeps every block of the existing file and writes only classifier.argmax, after checking
-that the rule iii rates recomputed from today's rows equal the stored ones. A full rebuild reads
-today's portal loaders: the Stuff+ block would move to the corrected 2025 count parse, which
-changes the served Data Diagnostics page.
+--add-only keeps every block of the existing file and writes only classifier.argmax and candidates,
+after checking that the rule iii rates recomputed from today's rows equal the stored ones. A full
+rebuild reads today's portal loaders: the Stuff+ block would move to the corrected 2025 count
+parse, which changes the served Data Diagnostics page.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 import warnings
 from pathlib import Path
@@ -29,6 +32,7 @@ import pandas as pd
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
+import candidate_models  # noqa: E402
 import monitoring  # noqa: E402
 import pitch_model  # noqa: E402
 
@@ -74,13 +78,30 @@ def rates(tr: pd.DataFrame, clf: dict, offsets: bool) -> dict:
             "auto_disagree": float(np.mean(pred[auto] != tr["auto"].to_numpy()[auto]))}
 
 
+def candidates(s: pd.DataFrame, portal: Path) -> dict:
+    """CONTEXT_INPUTS on the Stuff+ scale reference rows as app_model_improve serves them to the
+    candidates: PX is minus the LHP-mirrored TruMedia PX, platoon from batter and pitcher hand."""
+    x = pd.DataFrame({"PX": -pd.to_numeric(s["PX"], errors="coerce"), "PZ": pd.to_numeric(s["PZ"], errors="coerce"),
+                      "same_side": candidate_models.platoon(s["batterHand"], s["pitcherHand"]),
+                      "balls": s["balls"], "strikes": s["strikes"]}).astype(float)
+    inputs = {c: monitoring.profile(x[c]) for c in candidate_models.CONTEXT_INPUTS}
+    for c, prof in inputs.items():  # the reference's own share outside its p1 to p99 (0 for a count)
+        prof["outside_share"] = monitoring.outside_share(prof, x[c])
+    commit = subprocess.run(["git", "-C", str(portal), "rev-parse", "--short", "HEAD"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    return {"n_pitches": int(len(s)), "n_pitchers": int(s["pitcherId"].nunique()),
+            "loader": f"portal.stuff_velo.load at portal {commit}", "inputs": inputs}
+
+
 def add_only(portal: Path, ref: dict) -> dict:
-    """The existing reference with classifier.argmax (re)computed; every other block kept as is."""
-    pc, _ = _portal(portal)
+    """The existing reference with classifier.argmax and candidates (re)computed; every other block
+    kept as is."""
+    pc, sv = _portal(portal)
     clf, tr = _model(pitch_model.CLASSIFIER_FILE), classifier_rows(pc)
     if len(tr) != ref["classifier"]["n_pitches"] or rates(tr, clf, True) != {k: ref["classifier"][k] for k in RATES}:
         raise SystemExit("The classifier training rows no longer give the stored rule iii rates; run a full rebuild.")
     ref["classifier"]["argmax"] = rates(tr, clf, False)
+    ref["candidates"] = candidates(sv.load(), portal)
     return ref
 
 
@@ -112,6 +133,7 @@ def build(portal: Path) -> dict:
             "inputs": {c: monitoring.profile(s[c]) for c in stuff["features"]},
             "stuff_plus": {k: monitoring.profile(splus[fam == k]) for k in sorted(set(fam))},
         },
+        "candidates": candidates(s, portal),
         "sources": {f: sha256(portal / f) for f in files if (portal / f).exists()}
                    | {f"models/{m}": sha256(APP / "models" / m)
                       for m in (pitch_model.CLASSIFIER_FILE, pitch_model.STUFF_FILE)},

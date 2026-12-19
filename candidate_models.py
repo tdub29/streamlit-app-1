@@ -37,6 +37,8 @@ FEATURES = {
     "whiff": PHYSICS + ["speed_diff", "az_diff", "ax_diff", "is_fastball", "balls", "strikes", "same_side"],
     "rv": PHYSICS + ["PX", "PZ", "same_side", "balls", "strikes"],
 }
+# Inputs beyond pitch physics (b reads all five, b2 the last three); the drift monitor checks them.
+CONTEXT_INPUTS = ["PX", "PZ", "same_side", "balls", "strikes"]
 
 LOCATION_TITLE = "Predicted run value by location"
 LOCATION_CAPTION = (
@@ -78,27 +80,27 @@ def platoon(batter: pd.Series, pitcher: pd.Series) -> pd.Series:
     return pd.Series(np.where(valid, batter.eq(pitcher).fillna(False).astype(float), np.nan), index=batter.index)
 
 
-def _context(df: pd.DataFrame) -> pd.DataFrame:
-    get = lambda c: pd.to_numeric(df[c], errors="coerce") if c in df.columns else pd.Series(np.nan, index=df.index)  # noqa: E731
+def context_inputs(df: pd.DataFrame) -> pd.DataFrame:
+    """CONTEXT_INPUTS as served: plate location mirrored for LHP (as golden.rv_inputs), platoon and
+    count. A column the file lacks leaves its input missing on every row."""
+    get = lambda c: (pd.to_numeric(df[c], errors="coerce") if c in df.columns  # noqa: E731
+                     else pd.Series(np.nan, index=df.index)).to_numpy(float)
+    lhp = df["Pitcherthrows"].eq("Left").to_numpy() if "Pitcherthrows" in df.columns else np.zeros(len(df), bool)
     side = (platoon(df["Batterside"], df["Pitcherthrows"]) if {"Batterside", "Pitcherthrows"} <= set(df.columns)
             else pd.Series(np.nan, index=df.index))
-    return pd.DataFrame({"balls": get("Balls").to_numpy(float), "strikes": get("Strikes").to_numpy(float),
-                         "same_side": side.to_numpy(float)}, index=df.index)
+    return pd.DataFrame({"PX": np.where(lhp, -1, 1) * get("Platelocside"), "PZ": get("Platelocheight"),
+                         "same_side": side.to_numpy(float), "balls": get("Balls"), "strikes": get("Strikes")},
+                        index=df.index)
 
 
 def whiff_inputs(df: pd.DataFrame, f: pd.DataFrame) -> pd.DataFrame:
     """b2 inputs: the 11 Stuff+ inputs from pitch_model.stuff_features (f) plus count and platoon."""
-    return f[FEATURES["whiff"][:11]].astype(float).join(_context(df))[FEATURES["whiff"]]
+    return f[FEATURES["whiff"][:11]].astype(float).join(context_inputs(df))[FEATURES["whiff"]]
 
 
 def rv_inputs(df: pd.DataFrame, f: pd.DataFrame) -> pd.DataFrame:
-    """b inputs: seven physics inputs from stuff_features (f), plate location mirrored for LHP
-    (as golden.rv_inputs), platoon and count."""
-    lhp = df["Pitcherthrows"].eq("Left").to_numpy()
-    x = f[PHYSICS].astype(float).copy()
-    x["PX"] = np.where(lhp, -1, 1) * pd.to_numeric(df["Platelocside"], errors="coerce").to_numpy(float)
-    x["PZ"] = pd.to_numeric(df["Platelocheight"], errors="coerce").to_numpy(float)
-    return x.join(_context(df))[FEATURES["rv"]]
+    """b inputs: seven physics inputs from stuff_features (f), plate location, platoon and count."""
+    return f[PHYSICS].astype(float).join(context_inputs(df))[FEATURES["rv"]]
 
 
 def predict(bundle: dict, x: pd.DataFrame) -> pd.Series:
@@ -135,7 +137,7 @@ def location_surface(bundle: dict, physics: dict, counts: pd.Series, px: np.ndar
 
 def count_mix(df: pd.DataFrame) -> pd.Series:
     """Share of each real count among the rows (Balls 0-3, Strikes 0-2); 0-0 alone if none."""
-    c = _context(df)
+    c = context_inputs(df)
     c = c[c["balls"].isin(range(4)) & c["strikes"].isin(range(3))]
     if c.empty:
         return pd.Series([1.0], index=pd.MultiIndex.from_tuples([(0.0, 0.0)]))
