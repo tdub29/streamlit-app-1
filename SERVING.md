@@ -76,11 +76,12 @@ joblib 1.5.3.
 ## Development evidence (corrected 2025 counts)
 
 Development evidence only: every number comes from the held-out 2025 rows of the corrected-count
-re-runs (portal `333e707` for b2, `09e0277` for b; `scores.json`, `heldout_development`). No 2026 TrackMan or TruMedia row exists yet, so no confirmation window has
-run, and the scorer marks both candidates "development candidate, not release eligible". Gains are
-the shipped model's loss minus the candidate's (positive favors the candidate), with 95%
-pitcher-bootstrap intervals. The TruMedia rows take `is_fastball` from the TruMedia pitch type, so
-these numbers do not depend on the app's classifier or on rule iii.
+re-runs (portal `333e707` for b2, `09e0277` for b; `scores.json`, `heldout_development`). No 2026
+TrackMan or TruMedia row exists yet, so no confirmation window has run, and the scorer marks both
+candidates "development candidate, not release eligible". Gains are the shipped model's loss minus
+the candidate's (positive favors the candidate), with 95% pitcher-bootstrap intervals. The TruMedia
+rows take `is_fastball` from the TruMedia pitch type, so these numbers do not depend on the app's
+classifier or on rule iii.
 
 | Candidate, held-out 2025 TruMedia | Rows | Gain over the shipped model | Calibration slope |
 |---|---|---|---|
@@ -267,44 +268,59 @@ the candidates condition on are largely placeholders there. That is what the ale
 
 ## Checks
 
-Tests (`python -m pytest tests -q` in the pinned venv, `PORTAL_ROOT` set to the portal checkout at
-`7cd9484`; the stored-fixture tests are exact, so run them without a BLAS thread cap such as
-`OMP_NUM_THREADS`, which moves classifier probabilities in the last bits):
+Everything in this section was run at `8c273c1`, the last commit that changes code, models or
+tests; the commits after it change only this file.
+
+Test suite: `python -m pytest tests -q` in the pinned venv (`baseball/.venv`) with `PORTAL_ROOT` at
+the portal checkout (`baseball/`, branch `unreviewed/pitch-models-review-1207` at `7cd9484`) and no
+BLAS thread cap: `47 passed, 49 warnings in 202.44s (0:03:22)`. The stored-fixture tests compare
+exactly, and a thread cap such as `OMP_NUM_THREADS=4` moves the classifier's probabilities in the
+last bits and fails them. What the suite checks:
 
 - `test_candidate_serving.py`: every switch defaults off; each bundle is the scored file (sha256 and
   `MANIFEST.sha256`); every held-out TrackMan row of both candidates (2,657 b2 swings, 6,249 b
   pitches), rebuilt from the raw TrackMan files through the app's own classifier, `stuff_features`
-  and `candidate_models` with rule iii on, reproduces the scored prediction (tolerance 1e-9,
-  observed difference 0), and with rule iii off b2 moves only on pitches whose fastball flag differs
-  between the two rules; a fixed sample of 2,000 held-out TruMedia rows per candidate reproduces the
-  scored prediction through the app bundle; with rule iii alone on every page of a 600-row sample
-  renders the same elements as review-fixes `f6b2fc5` (serialized protos; the random pandas Styler
-  id is blanked); with the model switch on every page renders and the xWhiff% column and the
-  location surface change; the copy switch renames and captions the location page only; the label
-  switch renames Stuff+ and adds the credit on its four pages only.
+  and `candidate_models` with rule iii on, reproduces the scored prediction (tolerance 1e-9), and
+  with rule iii off b2 moves only on pitches whose fastball flag differs between the two rules; a
+  fixed sample of 2,000 held-out TruMedia rows per candidate reproduces the scored prediction
+  through the app bundle; with rule iii alone on every page of a 600-row sample renders the same
+  elements as review-fixes `f6b2fc5` (serialized protos, the random pandas Styler id blanked) apart
+  from the Data Diagnostics rule line; the rule line names argmax with every switch off; with the
+  model switch on every page renders and the xWhiff% column and the location surface change; the
+  copy switch renames and captions the location page only; the label switch renames Stuff+ and
+  adds the credit on its four pages only.
 - `test_model_outputs.py`: with every switch off every model output on the bundled file equals the
   `2916c01` fixture; with rule iii on every change is the decision rule.
 - `test_app_logic.py`: the second-label grading and the cutter-primary case under both rules; the
   candidate input checks run only with the candidate models, at the stated thresholds, in the app and
   the CLI; the reference file holds aggregates only.
 
-Independent re-run of the earlier verifier's method (scripts outside the repo), at `9511ba1`:
+Independent scripts (the earlier verifier's method, kept outside the repo), same commit:
 
-- Frame identity on the scorer's TrackMan frame (both master files to 2025-11-20, 19,828 pitches,
-  225 columns): with rule iii alone on, `build_frame` equals `f6b2fc5`'s exactly on every row and
-  column. With every switch off it differs only in label-dependent columns (class on 1,541 pitches,
-  shape on 2,405, Stuff+ on 1,586, xWhiff and xRV/100 on 539, runner-up columns on 3,540, flag on
-  111); the Stuff+ fastball reference shape is identical. The model switch changes only the xWhiff
-  column, under either rule.
-- Page renders on the bundled file, 12 pages for All Pitchers and one pitcher (24 renders) from the
-  same path: with rule iii alone on, 24 of 24 identical to `f6b2fc5`; with every switch off all 24
-  differ (the labels); the proposed ship (model, copy and label switches) and all four switches on
-  render all 12 pages with no exception and no warning that `f6b2fc5` lacks.
-- Switch-on parity on the same frame: model and rule iii on, b2 equals the scored prediction on all
-  2,657 held-out swings and b on all 6,249 held-out pitches (difference 0). Proposed ship (rule iii
-  off): b equal on all 6,249; b2 differs on 33 of 2,657 (largest 0.144), the rule iii interaction
-  above. The shipped xWhiff behaves the same way: equal to its scored values with rule iii on, 33
-  swings differ (largest 0.016) with it off.
+- Switch-off identity with live main: with every switch off, the eight model outputs on the bundled
+  TrackMan file (class, shape, pitch type, shown-class probability, flag, Stuff+, xWhiff, run value)
+  equal the `2916c01` fixture on all 8,523 pitches through `tests/golden.py` (0 mismatches in every
+  output), and the app's own `build_frame` gives the same class, shape, pitch type, probability,
+  flag, Stuff+ and xWhiff on all 8,523 (0 mismatches).
+- Identity with review-fixes, rule iii alone on: `build_frame` on the scorer's TrackMan frame (both
+  master files to 2025-11-20, 19,828 pitches, 225 columns) equals `f6b2fc5`'s exactly. Page renders
+  on the bundled file, 12 pages for All Pitchers and one pitcher from the same path (24 renders),
+  equal `f6b2fc5`'s on 24 of 24 once the rule line is set aside; that line appears once on each Data
+  Diagnostics render and nowhere else.
+- Every switch off against review-fixes: the frame differs only in label-dependent columns (class on
+  1,541 pitches, shape on 2,405, Stuff+ on 1,586, xWhiff and xRV/100 on 539, runner-up columns on
+  3,540, flag on 111) and the Stuff+ fastball reference shape is identical; all 24 renders differ (the
+  labels), and the rule line names argmax.
+- Rendering: with the proposed ship (model, copy and label switches) and with all four switches on,
+  all 12 pages render with no exception and no warning that `f6b2fc5` lacks; the location page keeps
+  its place in the list under its new title.
+- Switch-on parity on the scorer's frame: the model switch changes only the xWhiff column, under
+  either rule. With rule iii on, b2 equals the scored prediction on all 2,657 held-out swings and b on
+  all 6,249 held-out pitches (difference 0). With rule iii off (the proposed ship), b is still equal
+  on all 6,249 and b2 differs on 33 of 2,657 (largest 0.144); across the whole frame b2 moves on 534
+  pitches, every one of them a pitch whose fastball flag differs between the two rules (539 do). The
+  shipped xWhiff behaves the same way: equal to its scored values with rule iii on, 33 swings differ
+  (largest 0.016) with it off.
 
 The held-out frame is the union of both TrackMan master files to 2025-11-20; the app loads one file
 with no date cut. Frame-dependent inputs (classifier shapes, fastball references) are computed over
