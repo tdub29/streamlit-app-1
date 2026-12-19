@@ -1352,6 +1352,7 @@ def display_diagnostics():
                f"Classifier training: {c['n_pitches']:,} tagged pitches, {c['n_pitchers']} pitchers, "
                f"{c['dates'][0]} to {c['dates'][1]}, team codes {', '.join(c['teams'])}. "
                f"Stuff+ scale reference: {s['n_pitches']:,} pitches, {s['n_pitchers']} pitchers.{cand}")
+    st.caption(monitoring.rule_note())  # which label rule (PITCHER_APP_RULE_III) the class checks use
     if t.empty:
         st.info(f"No checks ran: the file lacks {', '.join(monitoring.missing_columns(monitoring.read_trackman(DATA_PATH))) or 'scoreable pitches'}.")
         return

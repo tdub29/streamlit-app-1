@@ -32,7 +32,8 @@ of the same name is exposed as an environment variable. The model and rule iii s
 cached functions (`load_models`, `build_frame`), so a change to either needs an app restart.
 
 - With `PITCHER_APP_RULE_III=1` and every other switch off the app serves review-fixes `f6b2fc5`
-  byte for byte (frame and page renders; see Checks).
+  byte for byte (frame and page renders; see Checks), apart from one caption line on the Data
+  Diagnostics page that names the label rule.
 - With every switch off the pitch labels are the live app's argmax, and every model output on the
   bundled TrackMan file equals live main `2916c01`'s.
 
@@ -213,11 +214,12 @@ Rule iii is an open owner decision and not part of the proposed ship, so it sits
 - Off: the shown class is the argmax of the shipped probabilities, as on the live app, and every
   model output on the bundled TrackMan file (labels, shapes, confidences, flags, Stuff+, xWhiff, run
   value; 8,523 rows) equals the `2916c01` fixture.
-- On: review-fixes `f6b2fc5` byte for byte. On the bundled file it moves the class of 704 of 8,302
-  scored pitches (the shape of 1,273, the fastball flag of 233) and raises the flagged count from
-  1,774 to 1,813.
-- The Pitch Classification caption names the rule in use. The Data Diagnostics class-mix,
-  low-confidence and AutoPitchType checks compare with training rates under the same rule:
+- On: review-fixes `f6b2fc5` byte for byte, apart from the Data Diagnostics rule line below. On the
+  bundled file it moves the class of 704 of 8,302 scored pitches (the shape of 1,273, the fastball
+  flag of 233) and raises the flagged count from 1,774 to 1,813.
+- The Pitch Classification caption names the rule in use, and under either setting a Data
+  Diagnostics caption line (`monitoring.rule_note`) says which rule its class-mix, low-confidence
+  and AutoPitchType checks use. Those checks compare with training rates under the same rule:
   `reference_profile.json` keeps rule iii's at the top level and adds the argmax rates in
   `classifier.argmax` (`scripts/build_reference.py --add-only`, which first checks that today's
   training rows reproduce the stored rule iii rates; the argmax rates equal the `5e9b298` reference

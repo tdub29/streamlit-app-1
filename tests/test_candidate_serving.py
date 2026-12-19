@@ -1,7 +1,8 @@
 """Candidate serving (SERVING.md). The bundles are the scored bytes, every switch defaults off,
 the app-side path reproduces the scored held-out candidate predictions, with only the rule iii
-switch on every page renders the same elements as review-fixes (f6b2fc5), the copy switch retitles
-the location page only and the label switch renames Stuff+ and adds its method credit only.
+switch on every page renders the same elements as review-fixes (f6b2fc5) apart from the Data
+Diagnostics line that names the label rule, the copy switch retitles the location page only and the
+label switch renames Stuff+ and adds its method credit only.
 
 The held-out parity tests need the portal checkout (PORTAL_ROOT) with validation/app_model_improve
 from the corrected-count re-runs (portal commits 333e707 and 09e0277); they skip without it."""
@@ -24,6 +25,7 @@ import pytest
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 import candidate_models as cm  # noqa: E402
+import monitoring  # noqa: E402
 import pitch_model  # noqa: E402
 
 PORTAL = Path(os.environ.get("PORTAL_ROOT", APP.parent))
@@ -209,7 +211,7 @@ def sample_csv(tmp_path_factory):
     return path
 
 
-def test_rule_iii_alone_renders_same_as_review_fixes(sample_csv, tmp_path):
+def test_rule_iii_alone_renders_same_as_review_fixes(sample_csv, tmp_path, monkeypatch):
     # Both copies run from the same path: widget ids hash the script path.
     app = tmp_path / "app"
     archive = subprocess.run(["git", "-C", str(APP), "archive", REVIEW_FIXES], capture_output=True)
@@ -221,11 +223,24 @@ def test_rule_iii_alone_renders_same_as_review_fixes(sample_csv, tmp_path):
     shutil.rmtree(app)
     shutil.copytree(APP, app, ignore=shutil.ignore_patterns(".git", "tests", "__pycache__", ".pytest_cache"))
     got = _render(app, sample_csv, tmp_path / "candidate_rule_iii.pkl", **{pitch_model.RULE_III_SWITCH: "1"})
+    monkeypatch.setenv(pitch_model.RULE_III_SWITCH, "1")
+    note = monitoring.rule_note().encode()  # review-fixes lacks only this line: Data Diagnostics names the rule
     assert list(got) == list(want)
     for page in want:
         assert not got[page]["exceptions"], page
         assert got[page]["warnings"] == want[page]["warnings"], page
-        assert _normalized(got[page]["elements"]) == _normalized(want[page]["elements"]), page
+        elements = _normalized(got[page]["elements"])
+        assert sum(note in data for _, data in elements) == (page == "Data Diagnostics"), page
+        assert [e for e in elements if note not in e[1]] == _normalized(want[page]["elements"]), page
+
+
+def test_diagnostics_names_the_label_rule(rendered_off, monkeypatch):
+    monkeypatch.delenv(pitch_model.RULE_III_SWITCH, raising=False)
+    off = monitoring.rule_note()
+    monkeypatch.setenv(pitch_model.RULE_III_SWITCH, "1")
+    assert "argmax" in off and "rule iii" in monitoring.rule_note() and "argmax" not in monitoring.rule_note()
+    for page, rendered in rendered_off.items():
+        assert (off.encode() in b"".join(d for _, d in rendered["elements"])) == (page == "Data Diagnostics"), page
 
 
 def _metric_table(rendered: dict) -> pd.DataFrame:

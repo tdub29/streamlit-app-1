@@ -174,6 +174,14 @@ def run_checks(df: pd.DataFrame, models: dict, ref: dict) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def rule_note() -> str:
+    """The Data Diagnostics line naming the shown-class rule the classifier output checks use."""
+    labels = ("rule iii pitch labels (the highest log-probability after a fixed per-class offset)"
+              if pitch_model.rule_iii() else "argmax pitch labels (the most probable class)")
+    return (f"Classifier output checks (predicted class mix, low-confidence rate, AutoPitchType disagreement) "
+            f"use {labels} and compare with the training rates under the same rule.")
+
+
 def overall(table: pd.DataFrame) -> str:
     s = set(table["Status"]) if len(table) else set()
     return "alert" if "alert" in s else "warn" if "warn" in s else "ok"
