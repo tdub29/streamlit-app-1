@@ -1,12 +1,13 @@
 # Serving contract: candidate models and switches
 
 Everything behind these switches is **proposed, not validated for release**: xWhiff b2,
-plate-location b, two copy changes and classifier rule iii. The live app (main `2916c01`) keeps the
-shipped xWhiff (`whiff_model_grouped_training.joblib`), the shipped location model
+plate-location b, copy and display changes, and classifier rule iii. The live app (main `2916c01`)
+keeps the shipped xWhiff (`whiff_model_grouped_training.joblib`), the shipped location model
 (`rv_with_plateloc.joblib`) and argmax pitch labels; by the owner decision of 2026-12-14 no live
-page, column or model output is removed, hidden or disabled. A candidate reaches the live app only
-after an independent review, the confirmation window named in its pre-fit record, and Trevor's
-explicit yes.
+page, column or model output is removed, hidden or disabled without Trevor's explicit yes. With
+every switch off this branch shows every live page, name, value and layout as main `2916c01` shows
+it, plus the additions listed below. A candidate reaches the live app only after an independent
+review, the confirmation window named in its pre-fit record, and Trevor's explicit yes.
 
 This file states what each switch changes and how the app serves each candidate model so that it
 reproduces the predictions that were scored. Fit and scoring code:
@@ -17,40 +18,73 @@ count-parse amendment `.agents/model-records/baseball/2026-12-18-count-parse-cor
 
 ## Switches
 
-| Environment variable | Default | Effect when `1` |
-|---|---|---|
-| `PITCHER_APP_CANDIDATE_MODELS` | off | The xWhiff% column uses b2; the location surface uses b; the drift monitor adds the candidates' count, platoon and location inputs. |
-| `PITCHER_APP_RV_LOCATION_COPY` | off | "Ideal Pitch Locations" is retitled "Predicted run value by location" with a caption. Copy only. |
-| `PITCHER_APP_STUFF_LABEL` | off | Stuff+ is named "Stuff+" and its four pages carry a method credit to tjStuff+. Copy only. |
-| `PITCHER_APP_RULE_III` | off | The shown pitch class is rule iii's (decision offsets) instead of the argmax. Not part of the proposed ship. |
+| Environment variable | Default | Effect when `1` | In the proposed ship |
+|---|---|---|---|
+| `PITCHER_APP_CANDIDATE_MODELS` | off | The xWhiff% column uses b2; the location surface uses b; the drift monitor adds the candidates' count, platoon and location inputs. | yes |
+| `PITCHER_APP_RV_LOCATION_COPY` | off | "Ideal Pitch Locations" is retitled "Predicted run value by location" with a caption. Copy only. | yes |
+| `PITCHER_APP_STUFF_LABEL` | off | The grade is named "Stuff+" wherever the live app names it, and its four pages carry a method credit to tjStuff+. Copy only. | yes |
+| `PITCHER_APP_RULE_III` | off | The shown pitch class is rule iii's (decision offsets) instead of the argmax. | no |
+| `PITCHER_APP_SMALL_SAMPLE_BLANK` | off | A Stuff+ or xRV/100 mean over fewer than 30 graded pitches shows "-" (Pitch Metric AVG Table, Pitch Classification tables, report table) and, with the review display on, is drawn hollow in Stuff+ Over Time. | no |
+| `PITCHER_APP_REVIEW_DISPLAY` | off | The review-fixes layouts of three live elements: the longer Pitch Classification caption and a flagged-pitch table with each pitch's second type and its grades (renamed columns, two decimals); Stuff+ Over Time with each mean's pitch count; the report's release point in inches. | no |
 
 Any value other than `1` (including unset) is off. `PITCHER_APP_DATA` (another TrackMan file) is a
 data path, not a switch. `candidate_models.py` holds the switch names, loaders and candidate feature
-code, `pitch_model.decide` reads the rule iii switch, and `streamlit_app.py` and `monitoring.py`
-call the candidate code only behind the switches. On Streamlit Community Cloud a root-level secret
-of the same name is exposed as an environment variable. The model and rule iii switches act inside
-cached functions (`load_models`, `build_frame`), so a change to either needs an app restart.
+code, `pitch_model.decide` reads the rule iii switch, and `streamlit_app.py`, `monitoring.py` and
+`pitcher_reports.py` call the switched code only behind the switches. On Streamlit Community Cloud
+a root-level secret of the same name is exposed as an environment variable. The model and rule iii
+switches act inside cached functions (`load_models`, `build_frame`), so a change to either needs an
+app restart.
 
-- With `PITCHER_APP_RULE_III=1` and every other switch off the app serves review-fixes `f6b2fc5`
-  byte for byte (frame and page renders; see Checks), apart from one caption line on the Data
-  Diagnostics page that names the label rule.
-- With every switch off the pitch labels are the live app's argmax, and every model output on the
-  bundled TrackMan file equals live main `2916c01`'s.
+- With every switch off the pitch labels are the live app's argmax, every model output on the
+  bundled TrackMan file equals live main `2916c01`'s, and every page renders as on `2916c01` apart
+  from the additions below (see Checks).
+- With `PITCHER_APP_RULE_III=1` and every other switch off the scored frame (labels, shapes,
+  confidences, Stuff+, xWhiff) equals review-fixes `f6b2fc5`'s; the pages show those labels with the
+  live names and layouts, and the Pitch Classification caption switches to the one that describes
+  rule iii.
 
 **Proposed ship.** Merge this branch and set `PITCHER_APP_CANDIDATE_MODELS=1`,
-`PITCHER_APP_RV_LOCATION_COPY=1` and `PITCHER_APP_STUFF_LABEL=1`; leave `PITCHER_APP_RULE_III`
-unset. Unsetting a switch returns its part to the switch-off state.
+`PITCHER_APP_RV_LOCATION_COPY=1` and `PITCHER_APP_STUFF_LABEL=1`. `PITCHER_APP_RULE_III`,
+`PITCHER_APP_SMALL_SAMPLE_BLANK` and `PITCHER_APP_REVIEW_DISPLAY` stay unset; none of them is part of
+the proposed ship. Unsetting a switch returns its part to the switch-off state.
 
-**What also ships with every switch off** (review-fixes over live main `2916c01`, not behind a
-switch): the Data Diagnostics page and `scripts/check_drift.py` (the drift monitor); Stuff+ named
-"Stuff+ vs pitch type" in tables and titles and "Stuff+ (pitch shape, scaled within pitch type)" on
-axes instead of "TJStuff+"; "Stuff+ n" and "xRV/100" columns; on the Pitch Classification page the
-flagged pitches graded as their second type and a slider and sweeper split by batter hand; Stuff+
-Over Time points labelled with their pitch counts; five scikit-learn pickles re-saved under 1.8.0
-with identical predictions. One of these hides a live value: in the Pitch Metric AVG Table and the
-Pitch Classification tables a Stuff+ or xRV/100 mean over fewer than 30 graded pitches shows "-",
-where live main shows the mean (Stuff+ Over Time still draws it, hollow). That predates the
-2026-12-14 owner decision and is left as review-fixes has it, for the owner to rule on.
+**Additions** (shown with every switch off; nothing live changes): the Data Diagnostics page and its
+navigation entry, with `scripts/check_drift.py` (the drift monitor); "Stuff+ n" and "xRV/100"
+columns in the Pitch Metric AVG Table and the Pitch Classification summary; the "Slider and sweeper
+by batter hand" header and table on Pitch Classification; seven Raw Data columns (`Pitch_shape_2`,
+`Pitchtype_2`, `Pitch_confidence_2`, `Pitch_shape_ref`, `xRV_100`, `Stuff_plus_2`, `xRV_100_2`); a
+"Stuff+ n" column in the report table (the report is not in the navigation). Five scikit-learn
+pickles are re-saved under 1.8.0 with identical predictions (no displayed change).
+
+## Switch-off sweep against live main
+
+Every page was rendered for All Pitchers and one pitcher on the bundled TrackMan file, at live main
+`2916c01` and at `aec3c10` (this branch before the sweep), both with every switch off, from the same
+path, and every element compared (text, table values and displayed strings, figure titles, labels,
+legends and drawn data). The report path (`pitcher_reports.compute_bottom_row_summary`, the
+Post-Series Report, not in the navigation on either) raises `KeyError: 'Delta_run_exp'` on the
+bundled file at both commits, so it was compared by code. There is no export or download path.
+Every difference found, and how it is handled now:
+
+| Where | Difference at `aec3c10` | Now |
+|---|---|---|
+| Pitch Metric AVG Table | "TJStuff+" column renamed "Stuff+ vs pitch type" | live name; "Stuff+" only with the label switch |
+| Pitch Metric AVG Table | Stuff+ and xRV/100 means over fewer than 30 pitches blanked | small-sample switch |
+| Pitch Metric AVG Table | "Stuff+ n" and "xRV/100" columns | addition |
+| Pitch Classification | caption rewritten | live caption; the longer one with the review display switch, or with rule iii on, which it describes |
+| Pitch Classification summary | "Stuff_plus" column renamed; means under 30 blanked; "Stuff+ n" and "xRV/100" added | live name ("Stuff+" with the label switch); blanking with the small-sample switch; additions |
+| Pitch Classification flagged table | columns renamed ("Shown type", "Shown prob."), values rounded to two decimals, second type and grades added | live table; the review table with the review display switch |
+| Pitch Classification | "Slider and sweeper by batter hand" header and table | addition (its means blanked only with the small-sample switch) |
+| Break Plot - Stuff+ | colorbar "TJ Stuff+" renamed | live label; "Stuff+" with the label switch |
+| Stuff+ Over Time | title and y axis renamed; the line plot replaced by points labelled with pitch counts, thin means hollow, the empty "unclassified" series left out of the legend | live plot; the review plot with the review display switch (hollow points also need the small-sample switch); names follow the label switch |
+| Raw Data | `tj_stuff_plus` column renamed `Stuff_plus` | live name; `Stuff_plus` with the label switch |
+| Raw Data | seven added columns | addition |
+| Navigation | Data Diagnostics page | addition |
+| Report table (by code) | "Stuff+" header renamed "Stuff+ vs type"; "-" under 30; RelZ and RelX converted from feet to inches with the TruMedia sign; "Stuff+ n" added | live header; "-" with the small-sample switch; inches with the review display switch; addition |
+
+No other page differed (Pitch Locations - RHH/LHH, Break Plot - Movement Profile, Release Plot,
+Release Angles, Tilt Plots, Ideal Pitch Locations). After the change the same sweep finds only the
+additions (see Checks).
 
 ## Bundles
 
@@ -189,19 +223,38 @@ The page, its controls and its surface are otherwise unchanged; the copy applies
 The live app (main `2916c01`) names the grade "TJStuff+" ("TJ Stuff+" on the colorbar). That is the
 name of Thomas Nestico's MLB model (`tnestico/tjstuff_plus`, MIT, created 2024-10-27, a model of a
 pitch's expected run value from its physical characteristics). This app's Stuff+ follows that method
-but is trained on NCAA pitches and scaled within pitch family. Review-fixes already shows "Stuff+ vs
-pitch type"; with `PITCHER_APP_STUFF_LABEL=1` the Stuff+ columns, the Pitch Classification caption and
-the Stuff+ Over Time title read "Stuff+", and the four pages that show Stuff+ values (Pitch Metric AVG
-Table, Pitch Classification, Break Plot - Stuff+, Stuff+ Over Time) carry this caption under the
-page title:
+but is trained on NCAA pitches and scaled within pitch family. With the switch off every live name
+stays (`candidate_models.LIVE_STUFF_NAMES`): "TJStuff+" in the Pitch Metric AVG Table, the Stuff+
+Over Time title and axis, "TJ Stuff+" on the Break Plot - Stuff+ colorbar, "Stuff_plus" in the Pitch
+Classification tables and `tj_stuff_plus` as the Raw Data column. With `PITCHER_APP_STUFF_LABEL=1`
+each reads "Stuff+" (the Raw Data column `Stuff_plus`), and the four pages that show Stuff+ values
+(Pitch Metric AVG Table, Pitch Classification, Break Plot - Stuff+, Stuff+ Over Time) carry this
+caption under the page title:
 
 > Stuff+ follows the method of Thomas Nestico's tjStuff+ (github.com/tnestico/tjstuff_plus), an MLB
 > model of a pitch's expected run value from its physical characteristics. This version is trained on
 > NCAA pitches and scaled to mean 100, SD 10 within pitch family.
 
-Copy only: no value, page, column or control changes, and every other page renders as with the switch
-off. Axis titles keep "Stuff+ (pitch shape, scaled within pitch type)". `pitcher_reports.py` (its page
-is not in the navigation) keeps its own "Stuff+ vs type" header.
+Copy only: no value, page or control changes, and every page other than those four and Raw Data
+renders as with the switch off. The report table's header is "Stuff+" either way, as live.
+
+## Small-sample switch
+
+The live app shows every Stuff+ mean however few pitches it rests on. Review-fixes blanked a Stuff+
+or xRV/100 mean over fewer than `pitch_model.MIN_STUFF_N` (30) graded pitches; that now needs
+`PITCHER_APP_SMALL_SAMPLE_BLANK=1`. It applies to the Pitch Metric AVG Table, the Pitch
+Classification summary and slider and sweeper tables, and the report table ("-"), and with the
+review display switch it draws those means hollow and grey in Stuff+ Over Time. The "Stuff+ n"
+columns show the counts either way. Not part of the proposed ship.
+
+## Review display switch
+
+`PITCHER_APP_REVIEW_DISPLAY=1` restores three review-fixes layouts of live elements: the Pitch
+Classification caption that names the label rule and describes Stuff+ and xRV/100, with a
+flagged-pitch table that adds each pitch's second type and its Stuff+ and xRV/100 (columns renamed
+"Shown type", "Shown prob.", values to two decimals); Stuff+ Over Time drawn as points labelled with
+their pitch counts; and the report's RelZ and RelX in inches with the TruMedia sign (live: feet, as
+TrackMan reports them). Off, each is as on main `2916c01`. Not part of the proposed ship.
 
 ## Rule iii switch
 
@@ -215,12 +268,14 @@ Rule iii is an open owner decision and not part of the proposed ship, so it sits
 - Off: the shown class is the argmax of the shipped probabilities, as on the live app, and every
   model output on the bundled TrackMan file (labels, shapes, confidences, flags, Stuff+, xWhiff, run
   value; 8,523 rows) equals the `2916c01` fixture.
-- On: review-fixes `f6b2fc5` byte for byte, apart from the Data Diagnostics rule line below. On the
-  bundled file it moves the class of 704 of 8,302 scored pitches (the shape of 1,273, the fastball
-  flag of 233) and raises the flagged count from 1,774 to 1,813.
-- The Pitch Classification caption names the rule in use, and under either setting a Data
-  Diagnostics caption line (`monitoring.rule_note`) says which rule its class-mix, low-confidence
-  and AutoPitchType checks use. Those checks compare with training rates under the same rule:
+- On: the scored frame equals review-fixes `f6b2fc5`'s (pages keep the live names and layouts unless
+  their own switches are on). On the bundled file rule iii moves the class of 704 of 8,302 scored
+  pitches (the shape of 1,273, the fastball flag of 233) and raises the flagged count from 1,774 to
+  1,813.
+- With rule iii on, the Pitch Classification caption is the longer one that names the rule (the
+  live caption describes argmax), and under either setting a Data Diagnostics caption line
+  (`monitoring.rule_note`) says which rule its class-mix, low-confidence and AutoPitchType checks
+  use. Those checks compare with training rates under the same rule:
   `reference_profile.json` keeps rule iii's at the top level and adds the argmax rates in
   `classifier.argmax` (`scripts/build_reference.py --add-only`, which first checks that today's
   training rows reproduce the stored rule iii rates; the argmax rates equal the `5e9b298` reference
@@ -268,12 +323,12 @@ the candidates condition on are largely placeholders there. That is what the ale
 
 ## Checks
 
-Everything in this section was run at `8c273c1`, the last commit that changes code, models or
-tests; the commits after it change only this file.
+Everything in this section was run at `d6d74e1`, the last commit that changes code, models or
+tests; the commits after it change only this file and `README.md`.
 
 Test suite: `python -m pytest tests -q` in the pinned venv (`baseball/.venv`) with `PORTAL_ROOT` at
 the portal checkout (`baseball/`, branch `unreviewed/pitch-models-review-1207`, at `d7df0cd` when
-these ran) and no BLAS thread cap: `47 passed, 49 warnings in 202.44s (0:03:22)`. Every portal file
+these ran) and no BLAS thread cap: `50 passed, 48 warnings in 196.31s (0:03:16)`. Every portal file
 the suite and the scripts below read (`validation/app_model_improve/`, `validation/xwhiff/`,
 `src/portal/` modules other than the new `location_plus.py` and `pitching_plus.py`) is unchanged
 since `7cd9484`, where the drift reference was built. The stored-fixture tests compare exactly, and
@@ -286,37 +341,45 @@ fails them. What the suite checks:
   and `candidate_models` with rule iii on, reproduces the scored prediction (tolerance 1e-9), and
   with rule iii off b2 moves only on pitches whose fastball flag differs between the two rules; a
   fixed sample of 2,000 held-out TruMedia rows per candidate reproduces the scored prediction
-  through the app bundle; with rule iii alone on every page of a 600-row sample renders the same
-  elements as review-fixes `f6b2fc5` (serialized protos, the random pandas Styler id blanked) apart
-  from the Data Diagnostics rule line; the rule line names argmax with every switch off; with the
-  model switch on every page renders and the xWhiff% column and the location surface change; the
-  copy switch renames and captions the location page only; the label switch renames Stuff+ and
-  adds the credit on its four pages only.
+  through the app bundle; with every switch off, live main `2916c01` and this branch rendered from
+  one path on a 600-row sample show every live element of all 11 live pages unchanged (text and
+  images byte for byte, tables with the same values and displayed strings), and everything else is
+  one of the additions above; the Data Diagnostics rule line names argmax with every switch off;
+  with the model switch on every page renders and the xWhiff% column and the location surface
+  change; the copy switch renames and captions the location page only; the label switch replaces
+  every live name and adds the credit on its four pages, changing no other page but Raw Data's
+  column name; the small-sample switch blanks only the means over fewer than 30 pitches; the review
+  display switch changes only Pitch Classification and Stuff+ Over Time.
 - `test_model_outputs.py`: with every switch off every model output on the bundled file equals the
   `2916c01` fixture; with rule iii on every change is the decision rule.
-- `test_app_logic.py`: the second-label grading and the cutter-primary case under both rules; the
-  candidate input checks run only with the candidate models, at the stated thresholds, in the app and
-  the CLI; the reference file holds aggregates only.
+- `test_app_logic.py`: the report table with both display switches on ("-" under 30, release point
+  in inches) and off (every mean shown, release point in feet as live); the second-label grading
+  and the cutter-primary case under both rules; the candidate input checks run only with the
+  candidate models, at the stated thresholds, in the app and the CLI; the reference file holds
+  aggregates only.
 
 Independent scripts (the earlier verifier's method, kept outside the repo), same commit:
 
-- Switch-off identity with live main: with every switch off, the eight model outputs on the bundled
-  TrackMan file (class, shape, pitch type, shown-class probability, flag, Stuff+, xWhiff, run value)
-  equal the `2916c01` fixture on all 8,523 pitches through `tests/golden.py` (0 mismatches in every
+- Switch-off sweep against live main: every page for All Pitchers and one pitcher on the bundled
+  file, `2916c01` and this branch rendered from the same path with every switch off. Every live
+  element is present with the same text, table values and displayed strings, figure titles, axis
+  labels, legends and drawn data; the only differences are the additions listed above (the Data
+  Diagnostics page and its navigation entry, the added table columns, the slider and sweeper header
+  and table). The report path raises `KeyError: 'Delta_run_exp'` on the bundled file at both
+  commits.
+- Switch-off identity of the model outputs: with every switch off, the eight outputs on the bundled
+  file (class, shape, pitch type, shown-class probability, flag, Stuff+, xWhiff, run value) equal
+  the `2916c01` fixture on all 8,523 pitches through `tests/golden.py` (0 mismatches in every
   output), and the app's own `build_frame` gives the same class, shape, pitch type, probability,
   flag, Stuff+ and xWhiff on all 8,523 (0 mismatches).
-- Identity with review-fixes, rule iii alone on: `build_frame` on the scorer's TrackMan frame (both
-  master files to 2025-11-20, 19,828 pitches, 225 columns) equals `f6b2fc5`'s exactly. Page renders
-  on the bundled file, 12 pages for All Pitchers and one pitcher from the same path (24 renders),
-  equal `f6b2fc5`'s on 24 of 24 once the rule line is set aside; that line appears once on each Data
-  Diagnostics render and nowhere else.
-- Every switch off against review-fixes: the frame differs only in label-dependent columns (class on
-  1,541 pitches, shape on 2,405, Stuff+ on 1,586, xWhiff and xRV/100 on 539, runner-up columns on
-  3,540, flag on 111) and the Stuff+ fastball reference shape is identical; all 24 renders differ (the
-  labels), and the rule line names argmax.
-- Rendering: with the proposed ship (model, copy and label switches) and with all four switches on,
-  all 12 pages render with no exception and no warning that `f6b2fc5` lacks; the location page keeps
-  its place in the list under its new title.
+- Rendering: with the proposed ship (model, copy and label switches) and with all six switches on,
+  all 12 pages render for both selections (24 renders each) with no exception and no warning that
+  the switch-off render lacks; the location page keeps its place under its new title.
+- Rule iii alone against review-fixes: `build_frame` on the scorer's TrackMan frame (both master
+  files to 2025-11-20, 19,828 pitches, 225 columns) equals `f6b2fc5`'s exactly. With every switch
+  off it differs from it only in label-dependent columns (class on 1,541 pitches, shape on 2,405,
+  Stuff+ on 1,586, xWhiff and xRV/100 on 539, runner-up columns on 3,540, flag on 111), and the
+  Stuff+ fastball reference shape is identical.
 - Switch-on parity on the scorer's frame: the model switch changes only the xWhiff column, under
   either rule. With rule iii on, b2 equals the scored prediction on all 2,657 held-out swings and b on
   all 6,249 held-out pitches (difference 0). With rule iii off (the proposed ship), b is still equal

@@ -13,12 +13,12 @@ So much of this repo is thanks to the great work of Thomas Nestico, Kyle Bland, 
 ### Pages
 
 - **Pitch Metric AVG Table**: per pitch type, pitch count and averages for velocity, spin, movement, release, extension and approach angles, with Stuff+, its pitch count and xRV/100.
-- **Pitch Classification**: pitch counts, mean shown-class probability, Stuff+ and xRV/100 per pitch type; the flagged pitches with their second type and its grades; a slider and sweeper split by batter hand; a movement plot with flagged pitches marked.
+- **Pitch Classification**: pitch counts, mean shown-class probability, Stuff+ and xRV/100 per pitch type; the flagged pitches (with `PITCHER_APP_REVIEW_DISPLAY`, also their second type and its grades); a slider and sweeper split by batter hand; a movement plot with flagged pitches marked.
 - **Pitch Locations - RHH/LHH**: plate locations split by batter hand.
 - **Break Plot - Movement Profile** and **Break Plot - Stuff+**: induced vertical and horizontal break by pitch type, and colored by Stuff+.
 - **Release Plot - Tipping pitches?**: release side and height by pitch type.
 - **Release Angles - Command Analysis**: confidence ellipses of release angles by pitch type.
-- **Stuff+ Over Time**: mean Stuff+ by date and pitch type, each point labelled with its pitch count.
+- **Stuff+ Over Time**: mean Stuff+ by date and pitch type (with `PITCHER_APP_REVIEW_DISPLAY`, each point labelled with its pitch count).
 - **Tilt Plots**: velocity and spin rate against tilt on a clock face, by pitch type.
 - **Ideal Pitch Locations**: predicted run value over the plate for one pitch type, from `rv_with_plateloc.joblib`.
 - **Raw Data**: the filtered TrackMan rows.
@@ -29,7 +29,7 @@ So much of this repo is thanks to the great work of Thomas Nestico, Kyle Bland, 
 - Pitch types come from `models/pitch_classifier.joblib`, a spline multinomial logit on fastball-relative TrackMan features, trained on 6,843 operator-tagged pitches from 41 pitchers. It scores five classes: fastball, cutter, slider, curveball and changeup.
 - The shown class is the one with the highest probability, as on the live app. Under the rule iii candidate (`PITCHER_APP_RULE_III=1`, off by default; see `SERVING.md`) it is the one with the highest log-probability after a fixed offset per class: fastball 0, cutter +0.5, slider -0.5, curveball +0.25, changeup +0.5. The probabilities themselves are the model's either way.
 - Each pitcher's fastballs, sliders and changeups are then split by shape into four-seam or sinker, slider or sweeper, and changeup or splitter.
-- A pitch whose shown class has probability under 0.6 is flagged. It is also graded as its second type, the runner-up under the same rule.
+- A pitch whose shown class has probability under 0.6 is flagged. It is also graded as its second type, the runner-up under the same rule (a Raw Data column; shown in the flagged table with `PITCHER_APP_REVIEW_DISPLAY`).
 - The TrackMan `TaggedPitchType` is kept as a separate column and shown next to flagged pitches.
 
 ### Data inputs
@@ -45,7 +45,7 @@ So much of this repo is thanks to the great work of Thomas Nestico, Kyle Bland, 
 - **Whiff model**: `models/whiff_model_grouped_training.joblib` (xWhiff).
 - **Run value model**: `models/rv_with_plateloc.joblib` (Ideal Pitch Locations).
 - **Training-data reference**: `models/reference_profile.json`, aggregates only, written by `scripts/build_reference.py` from the models' training data. The Data Diagnostics page and `python scripts/check_drift.py <TrackMan CSV>` compare a file with it (CLI exit 1 on an alert, 2 on an unreadable file or missing columns).
-- **Serving switches**: `PITCHER_APP_CANDIDATE_MODELS`, `PITCHER_APP_RV_LOCATION_COPY`, `PITCHER_APP_STUFF_LABEL` and `PITCHER_APP_RULE_III`, all off unless set to `1`. `SERVING.md` says what each changes, the candidate bundles and their development evidence, and how serving is checked.
+- **Serving switches**: `PITCHER_APP_CANDIDATE_MODELS`, `PITCHER_APP_RV_LOCATION_COPY`, `PITCHER_APP_STUFF_LABEL`, `PITCHER_APP_RULE_III`, `PITCHER_APP_SMALL_SAMPLE_BLANK` and `PITCHER_APP_REVIEW_DISPLAY`, all off unless set to `1`. With every switch off each live page shows as on main `2916c01`, plus additions. `SERVING.md` says what each switch changes, the candidate bundles and their development evidence, and how serving is checked.
 - **Tests**: `python -m pytest tests -q` runs every page headless on real, single-pitch, missing-column, empty and unknown-pitcher files, checks the model outputs on the bundled TrackMan file against stored fixtures, the model files under the pinned scikit-learn, the copied feature code against a vendored reference, and the drift checks and CLI.
 - **Supporting assets**: static images used in reports live in `assets/`.
 
