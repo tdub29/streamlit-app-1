@@ -11,6 +11,9 @@ from datetime import datetime, timedelta
 import os
 import streamlit as st
 
+import candidate_models
+from pitch_model import MIN_STUFF_N
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data", "raw")
 ASSETS_DIR = os.path.join(BASE_DIR, "assets", "images")
@@ -201,14 +204,21 @@ def plot_pitch_scatter(ax, data, cmap, norm, title=None, overall_top_5=None):
                     fontweight='bold'
                 )
               
+def release_in(group: pd.DataFrame) -> dict:
+    """Mean release point in the TruMedia RelZ/RelX convention (inches, catcher's view:
+    RelX = -12 * TrackMan RelSide in feet), so the headers match their units and sign."""
+    return {"RelZ": 12 * pd.to_numeric(group["Relheight"], errors="coerce").mean(),
+            "RelX": -12 * pd.to_numeric(group["Relside"], errors="coerce").mean()}
+
+
 def compute_bottom_row_summary(df):
     format_map = {
         "P": "{:.0f}", "Usage%": "{:.0f}", "Vel": "{:.1f}", "MaxVel": "{:.1f}",
-        "Stuff+": "{:.1f}", "RV": "{:.1f}", "Str%": "{:.0f}", "Comp%": "{:.0f}",
+        "Stuff+": "{:.1f}", "Stuff+ n": "{:.0f}", "RV": "{:.1f}", "Str%": "{:.0f}", "Comp%": "{:.0f}",
         "zWhiff%": "{:.0f}", "Chase%": "{:.0f}", "Ext": "{:.1f}", "HAA": "{:.1f}",
         "VAA": "{:.1f}", "IVB": "{:.1f}", "HB": "{:.1f}", "RelZ": "{:.1f}", "RelX": "{:.1f}"
     }
-    metrics = ["P", "Usage%", "Vel", "MaxVel", "Stuff+", "RV", "Str%", "Comp%",
+    metrics = ["P", "Usage%", "Vel", "MaxVel", "Stuff+", "Stuff+ n", "RV", "Str%", "Comp%",
                "zWhiff%", "Chase%", "Ext", "HAA", "VAA", "IVB", "HB", "RelZ", "RelX"]
     grouped_data = {}
     abbrev_map = {}
@@ -219,9 +229,10 @@ def compute_bottom_row_summary(df):
         if total_pitches == 0:
             grouped_data[pitch_full] = {m: 0.0 for m in metrics}
             continue
-        # CHANGED Tj_stuff_plus → tj_stuff_plus
-        # Ensure "tj_stuff_plus" is treated as numeric
-        avg_stuff_plus = pd.to_numeric(group["tj_stuff_plus"], errors="coerce").mean()
+        stuff = pd.to_numeric(group["Stuff_plus"], errors="coerce").dropna()
+        # "-" under MIN_STUFF_N graded pitches only with the small-sample switch (SERVING.md)
+        blank = candidate_models.enabled(candidate_models.BLANK_SWITCH) and len(stuff) < MIN_STUFF_N
+        avg_stuff_plus = None if blank else stuff.mean()
         
         # Ensure "Delta_run_exp" is treated as numeric
         rv_100 = pd.to_numeric(group["Delta_run_exp"], errors="coerce").sum()
@@ -257,6 +268,7 @@ def compute_bottom_row_summary(df):
             "Vel": group["Relspeed"].mean(),
             "MaxVel": group["Relspeed"].max(),
             "Stuff+": avg_stuff_plus,
+            "Stuff+ n": len(stuff),
             "RV": rv_100,
             "Str%": strike_pct,
             "Comp%": comploc_pct,
@@ -267,8 +279,9 @@ def compute_bottom_row_summary(df):
             "VAA": group["Vertapprangle"].mean(),
             "IVB": group["Inducedvertbreak"].mean(),
             "HB": group["Horzbreak"].mean(),
-            "RelZ": group["Relheight"].mean(),
-            "RelX": group["Relside"].mean()
+            # inches in the TruMedia convention with the review display switch; else as live, in feet
+            **(release_in(group) if candidate_models.enabled(candidate_models.DISPLAY_SWITCH)
+               else {"RelZ": group["Relheight"].mean(), "RelX": group["Relside"].mean()}),
         }
     row_labels = sorted(grouped_data.keys(), key=lambda x: grouped_data[x]["P"], reverse=True)
     cellText = []
