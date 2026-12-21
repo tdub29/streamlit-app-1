@@ -1,4 +1,5 @@
-"""Render every page of an app copy headlessly and write each element's serialized proto.
+"""Render every page of an app copy headlessly and write each element's serialized proto, the
+sidebar's, and each figure's text and drawn point counts.
 
     python tests/apptest_dump.py <app_dir> <trackman.csv> <out.pkl>
 
@@ -12,6 +13,21 @@ import sys
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.figure  # noqa: E402
+import matplotlib.text  # noqa: E402
+
+FIGURES = []
+_savefig = matplotlib.figure.Figure.savefig
+
+
+def _record(fig, *args, **kwargs):
+    """Keep what st.pyplot draws: every text string, and the point count of each collection."""
+    FIGURES.append({"texts": [t.get_text() for t in fig.findobj(matplotlib.text.Text) if t.get_text()],
+                    "points": [len(c.get_offsets()) for ax in fig.axes for c in ax.collections]})
+    return _savefig(fig, *args, **kwargs)
+
+
+matplotlib.figure.Figure.savefig = _record
 
 
 def elements(node):
@@ -28,9 +44,11 @@ def dump(app_dir: str, data: str) -> dict:
     at.run()
     out = {}
     for page in at.sidebar.radio[0].options:
+        FIGURES.clear()
         at.sidebar.radio[0].set_value(page).run()
         out[page] = {"exceptions": [e.value for e in at.exception], "warnings": [w.value for w in at.warning],
-                     "titles": [t.value for t in at.title], "elements": elements(at.main)}
+                     "titles": [t.value for t in at.title], "elements": elements(at.main),
+                     "sidebar": elements(at.sidebar), "figures": list(FIGURES)}
     return out
 
 
