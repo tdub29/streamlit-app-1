@@ -158,7 +158,7 @@ def run_checks(df: pd.DataFrame, models: dict, ref: dict) -> pd.DataFrame:
                 x, p3 = cx.loc[ok, c].to_numpy(float), int(pid[ok].nunique())
                 users = ", ".join(spec for part, (_, _, spec) in candidate_models.BUNDLES.items()
                                   if c in candidate_models.FEATURES[part])
-                add("Candidate input", f"{c} ({users}): share outside training p1 to p99", outside_share(r, x),
+                add("Candidate input", f"{c} ({users}): share outside reference p1 to p99", outside_share(r, x),
                     r["outside_share"], n3, p3, status(outside_share(r, x), RANGE_WARN, RANGE_ALERT, n3))
                 add("Candidate input", f"{c} ({users}): PSI", psi(r, x), 0.0, n3, p3,
                     status(psi(r, x), PSI_WARN, PSI_ALERT, n3))

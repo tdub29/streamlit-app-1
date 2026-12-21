@@ -4,6 +4,7 @@
 import os
 import sys
 import subprocess
+import warnings
 from datetime import datetime
 
 import numpy as np
@@ -46,7 +47,7 @@ LOCAL_ARM_ANGLE = os.path.join(DATA_DIR, "armangle_final_fall_usd.csv")
 
 import pitch_model  # noqa: E402  (pitch classifier + Stuff+ scoring)
 import monitoring  # noqa: E402  (loaded file vs training data)
-import candidate_models  # noqa: E402  (proposed xWhiff b2, location b and copy; SERVING.md, default off)
+import candidate_models  # noqa: E402  (xWhiff b2, location b, copy and the switches; SERVING.md)
 from pitch_model import MIN_STUFF_N  # noqa: E402
 # Display switches (SERVING.md). Off, every live name, value and layout shows as on main 2916c01.
 STUFF = candidate_models.stuff_names()  # the grade's names: the live ones, or "Stuff+" (label switch)
@@ -302,10 +303,14 @@ def build_frame(path: str) -> pd.DataFrame:
         okw = wf[feats].notna().all(1)
         df["xWhiff"] = np.nan
         df.loc[okw, "xWhiff"] = models["whiff"].predict(wf.loc[okw, feats])
-        if "whiff_b2" in models:  # proposed b2 replaces the column; SERVING.md
-            df["xWhiff"] = candidate_models.xwhiff(raw_df, ref, df["Pitch_shape"], models["whiff_b2"]).values
     except Exception:  # xWhiff is optional; never block the page
         df["xWhiff"] = np.nan
+    if "whiff_b2" in models:  # b2 on each pitch it can score, the shipped xWhiff on the rest; SERVING.md
+        try:
+            b2 = candidate_models.xwhiff(raw_df, ref, df["Pitch_shape"], models["whiff_b2"]).to_numpy(float)
+            df["xWhiff"] = np.where(np.isfinite(b2), b2, df["xWhiff"].to_numpy(float))
+        except Exception as exc:  # the shipped values stay
+            warnings.warn(f"b2 xWhiff not served, shipped xWhiff kept: {type(exc).__name__}: {exc}")
     # The operator's tag stays as data for comparison, cleaned to the app vocabulary.
     df["Taggedpitchtype"] = df["Taggedpitchtype"].apply(normalize_pitch) if "Taggedpitchtype" in df.columns else "undefined"
 
@@ -836,7 +841,7 @@ def plot_ideal_pitch_locations():
          for the other features.
       5. Predicts outcomes on this grid using the model and displays a heatmap.
     """
-    if candidate_models.enabled(candidate_models.COPY_SWITCH):  # proposed copy; SERVING.md
+    if candidate_models.enabled(candidate_models.COPY_SWITCH):  # copy switch; SERVING.md
         st.write(f"## {candidate_models.LOCATION_TITLE}")
         st.caption(candidate_models.LOCATION_CAPTION)
     else:
@@ -845,7 +850,7 @@ def plot_ideal_pitch_locations():
     # Compute the average 'relside' per pitcher and assign pitcher_hand
     filtered_data["pitcher_hand"] = np.where(filtered_data["Pitcherthrows"].eq("Left"), "L", "R")
 
-    # Proposed b surface (SERVING.md): per-pitch b inputs built as the model was scored, before
+    # Candidate b surface (SERVING.md): per-pitch b inputs built as the model was scored, before
     # the renames below and from the raw release height.
     models = load_models()
     cand = None
@@ -1172,6 +1177,8 @@ def calculate_pitch_metrics(pitcher_data):
         'InZone Whiff %',
         'Chase %'
     ]
+    if candidate_models.enabled():  # a type with no xWhiff on any pitch shows "-", not 0.0; SERVING.md
+        metrics_df.loc[xwhiff_percentages.isna(), 'xWhiff%'] = np.nan
     metrics_df['Stuff+ n'] = metrics_df['Stuff+ n'].astype(int)
     thin = metrics_df['Stuff+ n'] < BLANK_UNDER_N  # small-sample switch only; SERVING.md
     metrics_df.loc[thin, [STUFF["table"], 'xRV/100']] = np.nan
@@ -1372,7 +1379,8 @@ def display_diagnostics():
     if candidate_models.enabled():  # the candidates' count, platoon and location inputs; SERVING.md
         r = ref["candidates"]
         cand = (f" Candidate inputs ({', '.join(candidate_models.CONTEXT_INPUTS)}): {r['n_pitches']:,} pitches, "
-                f"{r['n_pitchers']} pitchers of the same 2025 TruMedia export, count parse corrected.")
+                f"{r['n_pitchers']} pitchers of the same 2025 TruMedia export, count parse corrected; their "
+                "Training column is this reference, not the candidates' training rows.")
     st.caption(f"Loaded file: {len(df):,} pitches, {df['Pitcherabbrevname'].nunique()} pitchers. "
                f"Classifier training: {c['n_pitches']:,} tagged pitches, {c['n_pitchers']} pitchers, "
                f"{c['dates'][0]} to {c['dates'][1]}, team codes {', '.join(c['teams'])}. "
