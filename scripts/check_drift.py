@@ -3,8 +3,9 @@
     python scripts/check_drift.py data/raw/usd_baseball_TM_master_file.csv [--json out.json]
 
 Exit 0: no check past its alert threshold. Exit 1: at least one alert. Exit 2: the file cannot
-be read or lacks the columns the models score. With PITCHER_APP_CANDIDATE_MODELS=1 it also checks
-the candidate models' count, platoon and plate-location inputs, as the app does (SERVING.md).
+be read or lacks the columns the models score. With the model switch on (the ship configuration, unless
+PITCHER_APP_CANDIDATE_MODELS is set to 0) it also checks the candidate models' count, platoon and
+plate-location inputs, as the app does (SERVING.md).
 """
 from __future__ import annotations
 

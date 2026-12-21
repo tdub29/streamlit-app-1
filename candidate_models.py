@@ -1,10 +1,12 @@
-"""Proposed replacement models for xWhiff and the plate-location run-value surface.
+"""Candidate models for xWhiff and the plate-location run-value surface, and the app switches.
 
-Development candidates only (not validated for release): xWhiff b2 and plate-location b, fit
+Development candidates (no confirmation window has run): xWhiff b2 and plate-location b, fit
 and scored by baseball/src/portal/app_model_improve.py (corrected-count re-runs, portal commits
-333e707 and 09e0277), plus proposed copy and display changes. SERVING.md is the serving contract.
-Every switch defaults off; off, the app shows every live page, value and name as main 2916c01
-does (with additions only), and this module's models are never loaded.
+333e707 and 09e0277), plus copy and display changes. SERVING.md is the serving contract.
+The ship configuration (SHIPPED, Trevor's yes of 2026-12-21) turns on the model, copy and label
+switches unless the environment sets them; every other switch is off unless set to 1. Forced off,
+the app shows every live page, value and name as main 2916c01 does (with additions only), and this
+module's models are never loaded.
 
     PITCHER_APP_CANDIDATE_MODELS=1    xWhiff% uses b2 and the location surface uses b
     PITCHER_APP_RV_LOCATION_COPY=1    location page retitled with the model-association caption
@@ -64,8 +66,14 @@ STUFF_CREDIT = (
 )
 
 
+# Ship configuration: on unless the environment sets the variable (rollback without code: set it to
+# 0). Every other switch is on only when set to "1" (surrounding whitespace ignored).
+SHIPPED = (MODEL_SWITCH, COPY_SWITCH, LABEL_SWITCH)
+
+
 def enabled(switch: str = MODEL_SWITCH) -> bool:
-    return os.environ.get(switch, "").strip() == "1"
+    value = os.environ.get(switch)
+    return switch in SHIPPED if value is None else value.strip() == "1"
 
 
 def stuff_names() -> dict:

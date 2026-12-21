@@ -161,8 +161,9 @@ def test_candidate_input_checks_run_only_with_the_candidates():
 
 
 @needs_sample
-def test_cli_exit_codes(tmp_path):
+def test_cli_exit_codes(tmp_path, monkeypatch):
     from scripts import check_drift
+    monkeypatch.setenv(cm.MODEL_SWITCH, "0")  # the shipped checks only (the ship turns the candidates on)
     sample = pd.read_csv(golden.RAW, low_memory=False)
     tor = sample[sample["PitcherTeam"].eq("SAN_TOR")]
     other = sample[~sample["PitcherTeam"].eq("SAN_TOR")]
