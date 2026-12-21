@@ -20,7 +20,7 @@ So much of this repo is thanks to the great work of Thomas Nestico, Kyle Bland, 
 - **Release Angles - Command Analysis**: confidence ellipses of release angles by pitch type.
 - **Stuff+ Over Time**: mean Stuff+ by date and pitch type (with `PITCHER_APP_REVIEW_DISPLAY`, each point labelled with its pitch count).
 - **Tilt Plots**: velocity and spin rate against tilt on a clock face, by pitch type.
-- **Ideal Pitch Locations**: predicted run value over the plate for one pitch type, from `rv_with_plateloc.joblib`.
+- **Predicted run value by location** ("Ideal Pitch Locations" with the copy switch off): predicted run value over the plate for one pitch type, from the location model b (`models/candidate_rv_location_b.joblib`; `rv_with_plateloc.joblib` with the model switch off).
 - **Raw Data**: the filtered TrackMan rows.
 - **Data Diagnostics**: the loaded file against the data the classifier and Stuff+ were trained on (input ranges and PSI, predicted class mix, low-confidence rate, AutoPitchType disagreement, team codes), each check with its warn and alert thresholds.
 
@@ -45,7 +45,7 @@ So much of this repo is thanks to the great work of Thomas Nestico, Kyle Bland, 
 - **Whiff model**: `models/whiff_model_grouped_training.joblib` (xWhiff).
 - **Run value model**: `models/rv_with_plateloc.joblib` (Ideal Pitch Locations).
 - **Training-data reference**: `models/reference_profile.json`, aggregates only, written by `scripts/build_reference.py` from the models' training data. The Data Diagnostics page and `python scripts/check_drift.py <TrackMan CSV>` compare a file with it (CLI exit 1 on an alert, 2 on an unreadable file or missing columns).
-- **Serving switches**: `PITCHER_APP_CANDIDATE_MODELS`, `PITCHER_APP_RV_LOCATION_COPY`, `PITCHER_APP_STUFF_LABEL`, `PITCHER_APP_RULE_III`, `PITCHER_APP_SMALL_SAMPLE_BLANK` and `PITCHER_APP_REVIEW_DISPLAY`, all off unless set to `1`. With every switch off each live page shows as on main `2916c01`, plus additions. `SERVING.md` says what each switch changes, the candidate bundles and their development evidence, and how serving is checked.
+- **Serving switches**: `PITCHER_APP_CANDIDATE_MODELS`, `PITCHER_APP_RV_LOCATION_COPY`, `PITCHER_APP_STUFF_LABEL`, `PITCHER_APP_RULE_III`, `PITCHER_APP_SMALL_SAMPLE_BLANK` and `PITCHER_APP_REVIEW_DISPLAY`. The ship configuration turns on the first three (xWhiff b2 with the shipped xWhiff where b2 cannot score, location model b, the location copy and the Stuff+ name and credit) unless their variable is set: `0` turns one off, with no code change. The other three are off unless set to `1`. With every switch forced off each live page shows as on main `2916c01`, plus additions. `SERVING.md` says what each switch changes, the candidate bundles and their development evidence, and how serving is checked.
 - **Tests**: `python -m pytest tests -q` runs every page headless on real, single-pitch, missing-column, empty and unknown-pitcher files, checks the model outputs on the bundled TrackMan file against stored fixtures, the model files under the pinned scikit-learn, the copied feature code against a vendored reference, and the drift checks and CLI.
 - **Supporting assets**: static images used in reports live in `assets/`.
 

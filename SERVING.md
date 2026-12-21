@@ -1,13 +1,16 @@
 # Serving contract: candidate models and switches
 
-Everything behind these switches is **proposed, not validated for release**: xWhiff b2,
-plate-location b, copy and display changes, and classifier rule iii. The live app (main `2916c01`)
-keeps the shipped xWhiff (`whiff_model_grouped_training.joblib`), the shipped location model
-(`rv_with_plateloc.joblib`) and argmax pitch labels; by the owner decision of 2026-12-14 no live
-page, column or model output is removed, hidden or disabled without Trevor's explicit yes. With
-every switch off this branch shows every live page, name, value and layout as main `2916c01` shows
-it, plus the additions listed below. A candidate reaches the live app only after an independent
-review, the confirmation window named in its pre-fit record, and Trevor's explicit yes.
+Trevor approved the ship on 2026-12-21: the model switch (xWhiff b2 and plate-location b), the
+location copy and the Stuff+ label. The ship configuration below turns those three on when this
+branch is merged. b2 and b are development candidates: their evidence is held-out 2025 data, and
+the confirmation window their pre-fit records name (the first 2026 export with pitch results) has
+not run. Classifier rule iii, the small-sample blanking and the review display layouts are not in
+the ship and stay off. Until the merge the live app (main `2916c01`) keeps the shipped xWhiff
+(`whiff_model_grouped_training.joblib`), the shipped location model (`rv_with_plateloc.joblib`)
+and argmax pitch labels; by the owner decision of 2026-12-14 no live page, column or model output
+is removed, hidden or disabled without Trevor's explicit yes. With every switch forced off this
+branch shows every live page, name, value and layout as main `2916c01` shows it, plus the
+additions listed below.
 
 This file states what each switch changes and how the app serves each candidate model so that it
 reproduces the predictions that were scored. Fit and scoring code:
@@ -18,37 +21,39 @@ count-parse amendment `.agents/model-records/baseball/2026-12-18-count-parse-cor
 
 ## Switches
 
-| Environment variable | Default | Effect when `1` | In the proposed ship |
-|---|---|---|---|
-| `PITCHER_APP_CANDIDATE_MODELS` | off | The xWhiff% column uses b2; the location surface uses b; the drift monitor adds the candidates' count, platoon and location inputs. | yes |
-| `PITCHER_APP_RV_LOCATION_COPY` | off | "Ideal Pitch Locations" is retitled "Predicted run value by location" with a caption. Copy only. | yes |
-| `PITCHER_APP_STUFF_LABEL` | off | The grade is named "Stuff+" wherever the live app names it, and its four pages carry a method credit to tjStuff+. Copy only. | yes |
-| `PITCHER_APP_RULE_III` | off | The shown pitch class is rule iii's (decision offsets) instead of the argmax. | no |
-| `PITCHER_APP_SMALL_SAMPLE_BLANK` | off | A Stuff+ or xRV/100 mean over fewer than 30 graded pitches shows "-" (Pitch Metric AVG Table, Pitch Classification tables, report table) and, with the review display on, is drawn hollow in Stuff+ Over Time. | no |
-| `PITCHER_APP_REVIEW_DISPLAY` | off | The review-fixes layouts of three live elements: the longer Pitch Classification caption and a flagged-pitch table with each pitch's second type and its grades (renamed columns, two decimals); Stuff+ Over Time with each mean's pitch count; the report's release point in inches. | no |
+| Environment variable | Unset (ship configuration) | Effect when on |
+|---|---|---|
+| `PITCHER_APP_CANDIDATE_MODELS` | on | The xWhiff% column and the per-pitch xWhiff column on Raw Data use b2 on every pitch it can score and the shipped xWhiff on the rest; a pitch type with no xWhiff on any pitch shows "-" instead of 0.0; the location surface uses b; the drift monitor adds the candidates' count, platoon and location inputs. |
+| `PITCHER_APP_RV_LOCATION_COPY` | on | "Ideal Pitch Locations" is retitled "Predicted run value by location" with a caption. Copy only. |
+| `PITCHER_APP_STUFF_LABEL` | on | The grade is named "Stuff+" wherever the live app names it, and its four pages carry a method credit to tjStuff+. Copy only. |
+| `PITCHER_APP_RULE_III` | off | The shown pitch class is rule iii's (decision offsets) instead of the argmax. |
+| `PITCHER_APP_SMALL_SAMPLE_BLANK` | off | A Stuff+ or xRV/100 mean over fewer than 30 graded pitches is blank: "-" in the Pitch Metric AVG Table and the report table, an empty ("None") cell in the Pitch Classification tables; with the review display on, it is drawn hollow in Stuff+ Over Time. |
+| `PITCHER_APP_REVIEW_DISPLAY` | off | The review-fixes layouts of three live elements: the longer Pitch Classification caption and a flagged-pitch table with each pitch's second type and its grades (renamed columns, two decimals); Stuff+ Over Time with each mean's pitch count; the report's release point in inches. |
 
-Any value other than `1` (including unset) is off. `PITCHER_APP_DATA` (another TrackMan file) is a
-data path, not a switch. `candidate_models.py` holds the switch names, loaders and candidate feature
-code, `pitch_model.decide` reads the rule iii switch, and `streamlit_app.py`, `monitoring.py` and
-`pitcher_reports.py` call the switched code only behind the switches. On Streamlit Community Cloud
-a root-level secret of the same name is exposed as an environment variable. The model and rule iii
-switches act inside cached functions (`load_models`, `build_frame`), so a change to either needs an
-app restart.
+**Ship configuration.** Trevor approved the ship on 2026-12-21 ("ok ya all live fixes good"). Streamlit
+Community Cloud secrets are set in its dashboard, so the ship is committed instead:
+`candidate_models.SHIPPED` turns on the model, copy and label switches whenever their variable is
+unset, and every other switch is off unless set. Merging this branch is the ship. Rollback without a
+code change: set a shipped switch's variable to `0` (on Streamlit Community Cloud, a root-level secret
+of the same name, which Streamlit exposes as an environment variable); a code revert of the merge
+also restores main `2916c01`. Only `1` (surrounding whitespace ignored) turns a switch on when its
+variable is set; anything else, including an empty value, is off. `PITCHER_APP_DATA` (another
+TrackMan file) is a data path, not a switch. `candidate_models.py` holds the switch names, the ship
+configuration, the loaders and the candidate feature code, `pitch_model.decide` reads the rule iii
+switch, and `streamlit_app.py`, `monitoring.py` and `pitcher_reports.py` call the switched code only
+behind the switches. The model and rule iii switches act inside cached functions (`load_models`,
+`build_frame`), so a change to either needs an app restart.
 
-- With every switch off the pitch labels are the live app's argmax, every model output on the
-  bundled TrackMan file equals live main `2916c01`'s, and every page renders as on `2916c01` apart
-  from the additions below (see Checks).
+- With every switch forced off (each variable set to `0`) the pitch labels are the live app's argmax,
+  every model output on the bundled TrackMan file equals live main `2916c01`'s, and every page renders
+  as on `2916c01` apart from the additions below (see Checks).
 - With `PITCHER_APP_RULE_III=1` and every other switch off the scored frame (labels, shapes,
   confidences, Stuff+, xWhiff) equals review-fixes `f6b2fc5`'s; the pages show those labels with the
   live names and layouts, and the Pitch Classification caption switches to the one that describes
   rule iii.
+- With no variable set the app serves exactly what the model, copy and label switches serve together.
 
-**Proposed ship.** Merge this branch and set `PITCHER_APP_CANDIDATE_MODELS=1`,
-`PITCHER_APP_RV_LOCATION_COPY=1` and `PITCHER_APP_STUFF_LABEL=1`. `PITCHER_APP_RULE_III`,
-`PITCHER_APP_SMALL_SAMPLE_BLANK` and `PITCHER_APP_REVIEW_DISPLAY` stay unset; none of them is part of
-the proposed ship. Unsetting a switch returns its part to the switch-off state.
-
-**Additions** (shown with every switch off; nothing live changes): the Data Diagnostics page and its
+**Additions** (shown with every switch forced off; nothing live changes): the Data Diagnostics page and its
 navigation entry, with `scripts/check_drift.py` (the drift monitor); "Stuff+ n" and "xRV/100"
 columns in the Pitch Metric AVG Table and the Pitch Classification summary; the "Slider and sweeper
 by batter hand" header and table on Pitch Classification; seven Raw Data columns (`Pitch_shape_2`,
@@ -63,7 +68,9 @@ Every page was rendered for All Pitchers and one pitcher on the bundled TrackMan
 path, and every element compared (text, table values and displayed strings, figure titles, labels,
 legends and drawn data). The report path (`pitcher_reports.compute_bottom_row_summary`, the
 Post-Series Report, not in the navigation on either) raises `KeyError: 'Delta_run_exp'` on the
-bundled file at both commits, so it was compared by code. There is no export or download path.
+bundled file at both commits, so it was compared by code. The app has no export or download call of
+its own; the only export path is st.dataframe's built-in CSV download and copy of the tables compared
+here.
 Every difference found, and how it is handled now:
 
 | Where | Difference at `aec3c10` | Now |
@@ -103,7 +110,10 @@ The corrected-count re-run refit b from the same training rows; its leaf values 
 predict within 1.4e-17 runs of each other on all 24,586 held-out TruMedia and 6,249 held-out TrackMan
 pitches. The served copy is the re-run's, which reproduces its scored predictions exactly.
 `candidate_models.load` refuses a file whose sha256, `part`, `spec` or feature list differs; with the
-model switch on, a refused bundle stops the app at load instead of serving a different model.
+model switch on, a refused or missing bundle stops the app at load instead of serving a different
+model. The page then shows only the load error, which reads "Could not load TrackMan data from <file>:"
+followed by the bundle's own message (its file name and "does not match its pinned sha256", or the
+missing path); setting `PITCHER_APP_CANDIDATE_MODELS=0` serves the live models again.
 Runtime pins match the scoring venv: lightgbm 4.6.0, scikit-learn 1.8.0, pandas 3.0.2, numpy 2.4.4,
 joblib 1.5.3.
 
@@ -172,17 +182,18 @@ missing, and the scorer dropped them.
 b2 and b condition on the observed count and platoon of each pitch, so neither is a pure pitch-shape
 grade. The app serves them exactly as scored:
 
-- **xWhiff% (b2).** Each pitch is scored at its own count and platoon. The column is 100 times the
-  mean of the per-pitch probabilities over the pitcher's scored pitches of that type, the same
-  aggregation as the shipped xWhiff. The value is a whiff probability given a swing, averaged over
-  all pitches (not only swings), so it moves with the count and platoon mix the pitcher faced. A
-  standardized count and platoon mix is a different column and an open choice for the reviewer and
-  Trevor.
+- **xWhiff% (b2).** Each pitch is scored at its own count and platoon. A pitch b2 cannot score (see
+  Fallbacks) keeps the shipped xWhiff the live app shows for it, so the per-pitch column mixes the two
+  models only where b2 has no prediction. The column is 100 times the mean of the per-pitch values over
+  the pitcher's pitches of that type, the same aggregation as the shipped xWhiff. The value is a whiff
+  probability given a swing, averaged over all pitches (not only swings), so it moves with the count
+  and platoon mix the pitcher faced. A standardized count and platoon mix is a different column and
+  an open choice for the reviewer and Trevor.
 - **Location surface (b).** For the selected pitch type: the medians of the seven physics inputs over
   that type's pitches in the current selection; a grid of `PX` from -2 to 2 ft and `PZ` from 0.5 to
   4.5 ft in 0.05 ft steps; `same_side` 1 for the left panel and 0 for the right; at each point the
   prediction averaged over the count mix, weights equal to each real count's share of that type's
-  pitches in the selection (0-0 alone when no pitch has a real count). Display is unchanged: `PX`
+  pitches with a real count in the selection (0-0 alone when no pitch has a real count). Display is unchanged: `PX`
   flipped back for LHP, colour scale -0.1 to 0.1 runs per pitch. The per-pitch predictions are the
   scored model; the median-shape grid and the count weighting are display choices, not scored.
 
@@ -194,23 +205,29 @@ grade. The app serves them exactly as scored:
 
 ## Fallbacks
 
-- A pitch with any input missing or non-finite, or a count outside 0-3 balls and 0-2 strikes, gets no
-  candidate prediction (NaN). Nothing is imputed and the shipped model is never mixed into a candidate
-  column. NaN pitches drop out of the xWhiff% mean; a pitch type with none shows a blank cell.
-- A missing `Balls`, `Strikes`, `Batterside`, `Pitcherthrows`, `Platelocside` or `Platelocheight`
-  column makes the dependent input missing for every row, so the candidate output is NaN.
+- A pitch with any b2 input missing or non-finite, or a count outside 0-3 balls and 0-2 strikes, gets
+  no b2 prediction; nothing is imputed. Its xWhiff is the shipped model's, so no pitch and no pitch type
+  loses the value the live app shows. A pitch type with no xWhiff from either model shows "-" in
+  xWhiff% with the model switch on (live shows 0.0 there, which reads as a 0% whiff rate). Per-pitch b
+  predictions get no fallback: they only feed the surface.
+- A missing `Balls`, `Strikes`, `Batterside` or `Pitcherthrows` column makes b2's count or platoon
+  input missing for every row, so every pitch keeps its shipped xWhiff. On the location page, missing
+  counts leave the surface at 0-0 (Context policy), a missing `Batterside` leaves it unchanged, and a
+  missing `Platelocside` stops the page at the live code that flips `PX` for left-handers, as on main
+  `2916c01`; a missing `Platelocheight` stops main's page there too, where this branch draws the b
+  surface.
 - A pitch the classifier leaves unclassified is graded with `is_fastball` 0, as in the scored run and
   for the shipped xWhiff.
-- Any error inside the xWhiff block leaves the whole column NaN (the app's existing rule: xWhiff never
-  blocks a page).
+- An error while computing the shipped xWhiff leaves the column NaN (the live rule: xWhiff never blocks
+  a page). An error while computing b2 keeps the shipped column and logs a warning.
 - Location surface: when the selected type's physics medians are not all finite the page shows "No
   data available for the selected pitch type."
 
 ## Copy switch
 
-With `PITCHER_APP_RV_LOCATION_COPY=1` the page "Ideal Pitch Locations" is listed and titled
-"Predicted run value by location" with this caption (review 4 finding R4-LIVE-CAUSAL; proposed,
-awaiting Trevor's yes):
+With the copy switch on (the ship configuration) the page "Ideal Pitch Locations" is listed and
+titled "Predicted run value by location" with this caption (review 4 finding R4-LIVE-CAUSAL;
+approved for the ship 2026-12-21):
 
 > Predicted run value (batter view: lower is better for the pitcher) at each plate location for this
 > pitch's typical shape. This is a model association, not validated, and it does not show that aiming
@@ -226,8 +243,8 @@ pitch's expected run value from its physical characteristics). This app's Stuff+
 but is trained on NCAA pitches and scaled within pitch family. With the switch off every live name
 stays (`candidate_models.LIVE_STUFF_NAMES`): "TJStuff+" in the Pitch Metric AVG Table, the Stuff+
 Over Time title and axis, "TJ Stuff+" on the Break Plot - Stuff+ colorbar, "Stuff_plus" in the Pitch
-Classification tables and `tj_stuff_plus` as the Raw Data column. With `PITCHER_APP_STUFF_LABEL=1`
-each reads "Stuff+" (the Raw Data column `Stuff_plus`), and the four pages that show Stuff+ values
+Classification tables and `tj_stuff_plus` as the Raw Data column. With the label switch on (the
+ship configuration) each reads "Stuff+" (the Raw Data column `Stuff_plus`), and the four pages that show Stuff+ values
 (Pitch Metric AVG Table, Pitch Classification, Break Plot - Stuff+, Stuff+ Over Time) carry this
 caption under the page title:
 
@@ -245,7 +262,7 @@ or xRV/100 mean over fewer than `pitch_model.MIN_STUFF_N` (30) graded pitches; t
 `PITCHER_APP_SMALL_SAMPLE_BLANK=1`. It applies to the Pitch Metric AVG Table, the Pitch
 Classification summary and slider and sweeper tables, and the report table ("-"), and with the
 review display switch it draws those means hollow and grey in Stuff+ Over Time. The "Stuff+ n"
-columns show the counts either way. Not part of the proposed ship.
+columns show the counts either way. Not part of the ship.
 
 ## Review display switch
 
@@ -254,16 +271,18 @@ Classification caption that names the label rule and describes Stuff+ and xRV/10
 flagged-pitch table that adds each pitch's second type and its Stuff+ and xRV/100 (columns renamed
 "Shown type", "Shown prob.", values to two decimals); Stuff+ Over Time drawn as points labelled with
 their pitch counts; and the report's RelZ and RelX in inches with the TruMedia sign (live: feet, as
-TrackMan reports them). Off, each is as on main `2916c01`. Not part of the proposed ship.
+TrackMan reports them). Off, each is as on main `2916c01`. Not part of the ship.
 
 ## Rule iii switch
 
 Rule iii (review-fixes `efa08b5` and `6faf847`) shows the class with the highest log-probability plus
 a fixed per-class offset (FB 0, CT +0.5, SL -0.5, CB +0.25, CH +0.5) instead of the most probable
-class. The probabilities, the 0.6 flag on the shown class's probability, the runner-up grading and
-the Stuff+ fastball reference (always the highest-probability class) are the same under both rules.
-Rule iii is an open owner decision and not part of the proposed ship, so it sits behind
-`PITCHER_APP_RULE_III`, default off (`pitch_model.decide`).
+class. The probabilities, the 0.6 flag rule (on the shown class's probability), the runner-up rule
+(the second class under the rule in use) and the Stuff+ fastball reference (always the
+highest-probability class) are the same under both rules; the runner-up values move with the shown
+class.
+Rule iii is an open owner decision and not part of the ship, so it sits behind
+`PITCHER_APP_RULE_III`, off unless set to `1` (`pitch_model.decide`).
 
 - Off: the shown class is the argmax of the shipped probabilities, as on the live app, and every
   model output on the bundled TrackMan file (labels, shapes, confidences, flags, Stuff+, xWhiff, run
@@ -286,23 +305,29 @@ Rule iii is an open owner decision and not part of the proposed ship, so it sits
   2,657 held-out TrackMan swings (largest difference 0.144), each a pitch whose shown shape's
   fastball flag differs between the two rules. The TruMedia evidence above does not use the app
   classifier (its `is_fastball` comes from the TruMedia pitch type). b reads no label.
+- With rule iii on, one pitcher's two-pitch curveball group makes the live confidence-ellipse code on
+  Release Angles - Command Analysis log a console RuntimeWarning (square root of a slightly negative
+  eigenvalue); the page still renders. Not in the ship; any guard there is live code and would need the
+  switch-off render check.
 
 ## Drift monitor (candidate inputs)
 
-With `PITCHER_APP_CANDIDATE_MODELS=1` the Data Diagnostics page and `scripts/check_drift.py` add a
-"Candidate input" group for the candidates' inputs beyond pitch physics
+With the model switch on (the ship configuration) the Data Diagnostics page and
+`scripts/check_drift.py` add a "Candidate input" group for the candidates' inputs beyond pitch physics
 (`candidate_models.CONTEXT_INPUTS`): `balls`, `strikes` and `same_side` (b2 and b), `PX` and `PZ`
 (b). The loaded side is `candidate_models.context_inputs`, the function that builds the served
 inputs, over every pitch of the loaded file with a finite value. The physics inputs both candidates
-share with Stuff+ are already in the "Stuff+ input" group. Switch off, the group and its caption
-line are absent and the page is unchanged.
+share with Stuff+ are already in the "Stuff+ input" group. With the model switch forced off, the
+group and its caption line are absent and the page is unchanged.
 
 Reference and method are the existing monitor's: aggregates only in `models/reference_profile.json`
 (`candidates`, written by `scripts/build_reference.py --add-only`), from the same 2025 TruMedia
 export as the Stuff+ scale reference (`portal.stuff_velo.load` at portal `7cd9484`, which reads the
 corrected count parse: 24,851 pitches, 228 pitchers), built as `app_model_improve` served them to
 the candidates (`PX` is minus the LHP-mirrored TruMedia `PX`; platoon from batter and pitcher hand).
-These are not the candidates' training rows (the 2021 to mid-2024 training file). The Stuff+ block
+These are not the candidates' training rows (the 2021 to mid-2024 training file), so the group's
+range checks read "share outside reference p1 to p99" and the page caption says its Training
+column is this reference. The Stuff+ block
 of the same file predates the count and key fixes (17,031 rows) and is left as is, since rebuilding
 it changes the served page. The reference drops waste pitches (|PX| over 2.5 ft, PZ outside 0 to
 5 ft), so wild pitches in a TrackMan file count as outside its range.
